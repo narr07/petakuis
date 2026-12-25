@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import {
 		MAP_CATALOG,
+		TEAMS,
 		type AvatarColorway,
 		type Direction
 	} from '@petakuis/shared'
@@ -16,13 +17,18 @@
 	const { role } = useCurrentUser()
 	const canSeeReport = computed(() => role.value === 'teacher' || role.value === 'admin')
 	const {
+		joined,
+		joinedOnce,
+		fatalMessage,
 		connectPlayer,
 		sendMove,
 		requestOpenQuestion,
 		submitAnswer,
 		toggleAccessibleMode,
-		changeRoomMap
+		changeRoomMap,
+		chooseTeam
 	} = useGameSocket()
+	const { prefs, alive } = useGamePrefs()
 
 	const code = computed(() => String(route.params.code || '123456'))
 	const nickname = computed(() =>
@@ -35,14 +41,53 @@
 	const showLeaderboardDrawer = ref(false)
 	const showGameMenu = ref(false)
 
+	// ---- Mode tim: ditanya sekali saat masuk; masih bisa diganti lewat menu sampai soal pertama dijawab.
+	const showTeamPicker = ref(false)
+	const myTeam = computed(() => (store.team === undefined ? null : TEAMS[store.team] ?? null))
+	const canChangeTeam = computed(() => store.teamCount > 0 && answeredCount.value === 0 && store.sessionStatus !== 'ended')
+
+	const dueLabel = computed(() => store.dueAt
+		? new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(store.dueAt))
+		: '')
+
+	// ---- Suara
+	function sound(name: Parameters<typeof playSound>[0]) {
+		if (prefs.value.sound) playSound(name)
+	}
+	watch(() => store.activeQuestion, q => q && sound('open'))
+	watch(() => store.lastAnswerResult, r => r && sound(r.isCorrect ? 'correct' : 'wrong'))
+
 	// Layar selesai: sesi diakhiri guru, atau semua pos soal milik siswa ini sudah dijawab.
 	const showFinished = computed(() =>
 		store.sessionStatus === 'ended'
 		|| (store.assignedObjects.length > 0 && store.unansweredObjects.length === 0 && !store.activeQuestion)
 	)
 
+	const finishedAll = computed(() => store.unansweredObjects.length === 0)
+	watch(showFinished, done => done && sound('finish'))
+
+	const answeredCount = computed(() => store.assignedObjects.length - store.unansweredObjects.length)
+
+	/** Pemberitahuan yang menutup peta: tidak bisa masuk, sedang menyambung, atau dijeda guru. */
+	const blocker = computed(() => {
+		if (fatalMessage.value) {
+			return { icon: 'i-lucide-circle-alert', title: 'Tidak bisa bermain', description: fatalMessage.value, fatal: true }
+		}
+		if (!joined.value) {
+			if (store.sessionStatus === 'ended' && joinedOnce.value) return null
+			return joinedOnce.value
+				? { icon: 'i-lucide-wifi-off', title: 'Sambungan terputus', description: 'Sedang menyambung lagi. Skor dan jawabanmu tetap tersimpan, jangan tutup halaman ini.' }
+				: { icon: 'i-lucide-loader-circle', title: 'Masuk ke peta...', description: 'Sebentar ya, sedang menghubungi ruangan kelas.' }
+		}
+		if (store.sessionStatus === 'paused') {
+			return { icon: 'i-lucide-pause', title: 'Dijeda guru', description: 'Perhatikan gurumu dulu. Permainan lanjut otomatis dan waktu soal ikut berhenti.' }
+		}
+		return null
+	})
+
 	const showActionPrompt = computed(() =>
 		store.sessionStatus === 'active'
+		&& !blocker.value
 		&& !store.activeQuestion
 		&& Boolean(store.nearestInteractableObject || (store.isAccessibleMode && store.nextTargetObject))
 	)
@@ -104,7 +149,7 @@
 	}
 
 	// Muat ulang halaman: server mengenali pemain yang sudah selesai lalu memberinya pos soal baru.
-	function playDemoAgain() {
+	function reloadPage() {
 		window.location.reload()
 	}
 
@@ -113,6 +158,8 @@
 		if (!target) return
 		requestOpenQuestion(target.objectId)
 	}
+
+	useEventListener('pointerdown', () => prefs.value.sound && unlockSound())
 
 	onMounted(() => {
 		store.nickname = nickname.value
@@ -124,6 +171,7 @@
 			colorway: colorway.value,
 			// Peta pilihan lewat ?map= hanya berlaku di room demo, setelah bergabung.
 			onJoined: (payload) => {
+				showTeamPicker.value = payload.teamCount > 0 && payload.score === 0 && payload.assignedObjects.every(o => !o.answered)
 				if (initialMap && payload.isDemo && payload.mapConfig.id !== initialMap) {
 					handleSelectDemoMap(initialMap)
 				}
@@ -146,8 +194,26 @@
 				class="pointer-events-auto shadow-lg ring-2 ring-white/70"
 				@click="showGameMenu = true"
 			/>
+			<UButton
+				:icon="prefs.sound ? 'i-lucide-volume-2' : 'i-lucide-volume-x'"
+				color="neutral"
+				variant="solid"
+				size="lg"
+				square
+				:aria-label="prefs.sound ? 'Matikan suara' : 'Nyalakan suara'"
+				class="pointer-events-auto mr-auto shadow-lg ring-2 ring-white/70"
+				@click="prefs.sound = !prefs.sound"
+			/>
 
 			<div class="pointer-events-auto flex items-center gap-2">
+				<span
+					v-if="myTeam"
+					data-tim
+					class="rounded-md px-2 py-1 text-sm font-bold text-white shadow-lg ring-2 ring-white/70 [text-shadow:0_1px_2px_rgb(0_0_0/0.7)]"
+					:style="{ backgroundColor: myTeam.color }"
+				>
+					{{ myTeam.label }}
+				</span>
 				<UBadge
 					icon="i-lucide-map-pin"
 					color="neutral"
@@ -208,6 +274,15 @@
 							block
 							@click="showGameMenu = false; showLeaderboardDrawer = true"
 						/>
+						<UButton
+							v-if="canChangeTeam"
+							label="Ganti tim"
+							icon="i-lucide-users"
+							color="neutral"
+							variant="outline"
+							block
+							@click="showGameMenu = false; showTeamPicker = true"
+						/>
 					</div>
 
 					<USwitch
@@ -216,6 +291,8 @@
 						description="Buka soal berikutnya tanpa berjalan ke pos."
 						@update:model-value="(on) => toggleAccessibleMode(Boolean(on))"
 					/>
+					<USwitch v-model="prefs.night" label="Mode malam" description="Peta menjadi gelap dengan cahaya lentera." />
+					<USwitch v-model="prefs.alive" label="Peta hidup" description="Air berkilau dan warga berjalan. Matikan bila HP terasa berat." />
 
 					<!-- Ganti peta: hanya di room demo -->
 					<div v-if="store.isDemoRoom" class="space-y-2">
@@ -244,6 +321,35 @@
 			</template>
 		</USlideover>
 
+		<!-- Pilih tim -->
+		<UModal
+			v-model:open="showTeamPicker"
+			:close="false"
+			:title="myTeam ? `Kamu di Tim ${myTeam.label}` : 'Pilih tim'"
+			description="Pilih tim sesuai kelompokmu. Tim tidak bisa diganti setelah kamu menjawab soal pertama."
+			:ui="{ overlay: 'z-[1100]', content: 'z-[1101]' }"
+		>
+			<template #body>
+				<div class="grid grid-cols-2 gap-2">
+					<UButton
+						v-for="(t, idx) in TEAMS.slice(0, store.teamCount)"
+						:key="t.label"
+						:color="store.team === idx ? 'primary' : 'neutral'"
+						:variant="store.team === idx ? 'subtle' : 'outline'"
+						:aria-pressed="store.team === idx"
+						size="lg"
+						@click="chooseTeam(idx)"
+					>
+						<span class="size-4 rounded-full" :style="{ backgroundColor: t.color }" />
+						Tim {{ t.label }}
+					</UButton>
+				</div>
+			</template>
+			<template #footer>
+				<UButton label="Mulai bermain" icon="i-lucide-play" block @click="showTeamPicker = false" />
+			</template>
+		</UModal>
+
 		<!-- Pesan galat -->
 		<UAlert
 			v-if="store.errorBanner"
@@ -254,6 +360,57 @@
 			:description="store.errorBanner"
 			class="fixed left-1/2 top-16 z-[1001] w-auto max-w-md -translate-x-1/2"
 		/>
+
+		<!-- Menunggu guru memulai: siswa sudah boleh berjalan-jalan -->
+		<UAlert
+			v-if="store.sessionStatus === 'lobby' && !blocker"
+			role="status"
+			color="info"
+			variant="solid"
+			icon="i-lucide-hourglass"
+			title="Menunggu guru memulai"
+			description="Kamu boleh berkeliling dulu. Soal baru bisa dibuka setelah guru menekan Mulai."
+			class="absolute left-1/2 top-28 z-[1000] w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2"
+		/>
+
+		<!-- Tugas rumah: batas waktu selalu terlihat sampai soal pertama dijawab -->
+		<UAlert
+			v-if="dueLabel && !blocker && answeredCount === 0 && !store.activeQuestion && store.sessionStatus === 'active'"
+			role="status"
+			color="info"
+			variant="solid"
+			icon="i-lucide-calendar-clock"
+			:title="`Kerjakan sebelum ${dueLabel}`"
+			description="Boleh berhenti dan dilanjutkan lagi dari HP dan browser yang sama."
+			class="absolute left-1/2 top-28 z-[1000] w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2"
+		/>
+
+		<!-- Penutup peta: galat, menyambung, atau dijeda. Di body supaya berada di atas jendela soal. -->
+		<Teleport to="body">
+			<div
+				v-if="blocker"
+				role="alert"
+				class="pointer-events-auto fixed inset-0 z-[100000] flex items-center justify-center bg-elevated/90 p-4 backdrop-blur-sm"
+			>
+				<UCard class="w-full max-w-sm text-center">
+					<UIcon
+						:name="blocker.icon"
+						class="mx-auto size-10 text-primary"
+						:class="{ 'animate-spin': blocker.icon === 'i-lucide-loader-circle' }"
+					/>
+					<h1 class="mt-3 text-lg font-bold text-highlighted">
+						{{ blocker.title }}
+					</h1>
+					<p class="mt-1 text-sm text-muted">
+						{{ blocker.description }}
+					</p>
+					<div v-if="blocker.fatal" class="mt-5 flex flex-col gap-2">
+						<UButton :to="`/join?code=${code}`" label="Kembali ke halaman PIN" icon="i-lucide-key-round" block />
+						<UButton label="Coba lagi" icon="i-lucide-rotate-ccw" color="neutral" variant="outline" block @click="reloadPage" />
+					</div>
+				</UCard>
+			</div>
+		</Teleport>
 
 		<!-- Peta 2D -->
 		<ClientOnly>
@@ -267,22 +424,24 @@
 				:assigned-objects="store.assignedObjects"
 				:nearby-players="store.nearbyPlayers"
 				:next-target-object="store.nextTargetObject"
-				:disabled="Boolean(store.activeQuestion) || store.sessionStatus !== 'active'"
+				:alive="alive"
+				:night="prefs.night"
+				:disabled="Boolean(store.activeQuestion) || Boolean(blocker) || store.sessionStatus === 'ended'"
 				@move="handleMove"
 				@open-object="handleOpenObject"
 			/>
 		</ClientOnly>
 
 		<!-- Tombol buka soal saat dekat pos (atau mode aksesibel) -->
-		<div v-if="showActionPrompt" class="fixed bottom-6 right-6 z-30">
+		<div v-if="showActionPrompt" class="fixed bottom-20 right-4 z-30 lg:bottom-6 lg:right-6">
 			<UButton
 				size="xl"
 				color="warning"
 				icon="i-lucide-scroll-text"
 				class="shadow-lg"
 				:label="store.isAccessibleMode
-					? `Buka Soal #${store.nextTargetObject?.orderIndex} (Aksesibel)`
-					: `Buka Pos Soal #${store.nearestInteractableObject?.orderIndex} (Spasi / Ketuk)`"
+					? `Buka Soal #${store.nextTargetObject?.orderIndex}`
+					: `Buka Soal #${store.nearestInteractableObject?.orderIndex}`"
 				@click="store.isAccessibleMode
 					? handleAccessibleNextQuestion()
 					: handleOpenObject(store.nearestInteractableObject!.objectId)"
@@ -298,6 +457,7 @@
 			:ui="{ content: 'z-[1101]' }"
 		>
 			<template #body>
+				<GameTeamStandings v-if="store.teamCount" :teams="store.teams" :mine="store.team" class="mb-6" />
 				<ol class="space-y-2">
 					<li
 						v-for="(item, idx) in store.leaderboard"
@@ -323,6 +483,7 @@
 			v-if="store.activeQuestion"
 			:question="store.activeQuestion"
 			:result="store.lastAnswerResult"
+			:paused="Boolean(blocker)"
 			@submit="handleSubmitAnswer"
 			@close="
 				store.activeQuestion = null;
@@ -336,7 +497,9 @@
 			:dismissible="false"
 			:close="false"
 			title="Petualangan selesai!"
-			description="Seluruh pos soal sudah kamu jawab."
+			:description="finishedAll
+				? store.dueAt ? 'Tugasmu sudah terkirim ke guru.' : 'Seluruh pos soal sudah kamu jawab.'
+				: `${store.dueAt ? 'Waktu tugas sudah habis.' : 'Guru mengakhiri sesi.'} Kamu menjawab ${answeredCount} dari ${store.assignedObjects.length} soal.`"
 		>
 			<template #body>
 				<div class="space-y-5">
@@ -347,11 +510,24 @@
 						<p class="font-mono text-4xl font-black text-primary">
 							{{ store.myScore }} poin
 						</p>
+						<p v-if="store.myRank" data-peringkat class="mt-2 inline-flex items-center gap-1.5 font-semibold text-highlighted">
+							<UIcon :name="store.myRank.rank <= 3 ? 'i-lucide-trophy' : 'i-lucide-medal'" class="size-5 text-warning" />
+							Peringkat {{ store.myRank.rank }} dari {{ store.myRank.total }}{{ store.sessionStatus === 'ended' ? '' : ' (sementara)' }}
+						</p>
+					</div>
+
+					<GameReviewList v-if="store.review" :items="store.review" />
+
+					<div v-if="store.teamCount" class="space-y-2">
+						<p class="text-xs font-semibold uppercase text-muted">
+							Skor tim
+						</p>
+						<GameTeamStandings :teams="store.teams" :mine="store.team" />
 					</div>
 
 					<div class="space-y-2">
 						<p class="text-xs font-semibold uppercase text-muted">
-							Podium kelas saat ini
+							{{ store.sessionStatus === 'ended' ? 'Peringkat akhir kelas' : 'Peringkat kelas saat ini' }}
 						</p>
 						<div
 							v-for="(entry, idx) in store.leaderboard.slice(0, 5)"
@@ -371,7 +547,7 @@
 				<div class="flex w-full flex-wrap justify-end gap-2">
 					<UButton to="/" label="Kembali ke beranda" color="neutral" variant="outline" />
 					<!-- Room demo tidak punya laporan; pemain bisa langsung mengulang dari awal. -->
-					<UButton v-if="store.isDemoRoom" icon="i-lucide-rotate-ccw" label="Main lagi" @click="playDemoAgain" />
+					<UButton v-if="store.isDemoRoom" icon="i-lucide-rotate-ccw" label="Main lagi" @click="reloadPage" />
 					<UButton v-else-if="canSeeReport" :to="`/report/${code}`" icon="i-lucide-file-spreadsheet" label="Lihat laporan lengkap" />
 				</div>
 			</template>

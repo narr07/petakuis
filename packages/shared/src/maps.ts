@@ -415,6 +415,7 @@ const DEMO_QUIZZES: QuizDefinition[] = [
 					type: 'text',
 					value: 'Membentang dari Selat Lombok hingga Selat Makassar.'
 				},
+				explanation: 'Garis Wallace memisahkan hewan tipe Asiatis di barat (gajah, harimau) dengan tipe Peralihan di tengah (anoa, komodo). Garis Weber berada lebih ke timur.',
 				options: [
 					{ id: 'a', text: 'Garis Wallace' },
 					{ id: 'b', text: 'Garis Weber' },
@@ -434,6 +435,7 @@ const DEMO_QUIZZES: QuizDefinition[] = [
 					type: 'text',
 					value: 'Ingat lokasi Taman Nasional Komodo (Pulau Komodo, Rinca, dan Padar).'
 				},
+				explanation: 'Komodo hidup liar di Pulau Komodo, Rinca, Padar, dan sebagian Flores. Semuanya berada di Nusa Tenggara Timur.',
 				options: [
 					{ id: 'o', text: 'Benar' },
 					{ id: 'x', text: 'Salah' }
@@ -451,6 +453,7 @@ const DEMO_QUIZZES: QuizDefinition[] = [
 					type: 'text',
 					value: 'Di tengahnya terdapat Pulau Samosir.'
 				},
+				explanation: 'Danau Toba terbentuk dari letusan gunung api raksasa sekitar 74.000 tahun lalu. Di tengahnya ada Pulau Samosir.',
 				options: [],
 				answer: ['toba', 'danau toba'],
 				ignoreSpaces: true,
@@ -462,6 +465,7 @@ const DEMO_QUIZZES: QuizDefinition[] = [
 				id: 'q-4',
 				type: 'multiple',
 				prompt: 'Tumbuhan langka Rafflesia arnoldii dikenal sebagai bunga padma raksasa yang hidup secara...',
+				explanation: 'Rafflesia tidak punya daun dan tidak bisa membuat makanan sendiri, jadi ia menumpang hidup pada akar dan batang Tetrastigma.',
 				options: [
 					{ id: 'a', text: 'Fotosintesis mandiri dengan daun lebar' },
 					{ id: 'b', text: 'Parasit pada akar tumbuhan merambat Tetrastigma' },
@@ -477,6 +481,7 @@ const DEMO_QUIZZES: QuizDefinition[] = [
 				id: 'q-5',
 				type: 'multiple',
 				prompt: 'Proses perubahan wujud benda dari gas langsung menjadi padat tanpa melalui zat cair disebut...',
+				explanation: 'Perubahan gas langsung menjadi padat disebut mengkristal. Kebalikannya, padat langsung menjadi gas, disebut menyublim.',
 				options: [
 					{ id: 'a', text: 'Menyublim' },
 					{ id: 'b', text: 'Mengembun' },
@@ -496,6 +501,7 @@ const DEMO_QUIZZES: QuizDefinition[] = [
 					type: 'text',
 					value: 'Planet keempat dari Matahari.'
 				},
+				explanation: 'Mars tampak merah karena permukaannya banyak mengandung oksida besi, seperti karat pada besi.',
 				options: [],
 				answer: ['mars', 'planet mars'],
 				ignoreSpaces: true,

@@ -11,7 +11,9 @@ import type {
 	LeaderboardEntry,
 	MapTemplate,
 	PublicQuestionPayload,
-	SessionEndPayload
+	ReviewItem,
+	SessionEndPayload,
+	TeamStanding
 } from '@petakuis/shared'
 import { useSessionStore } from '~/stores/useSessionStore'
 
@@ -19,7 +21,12 @@ export function useGameSocket() {
 	const config = useRuntimeConfig()
 	const store = useSessionStore()
 	const socketRef = shallowRef<Socket | null>(null)
-	const connected = ref(false)
+	/** Tersambung DAN sudah diterima server di room; selama false peta tidak boleh dimainkan. */
+	const joined = ref(false)
+	/** Pernah masuk room: dibedakan antara "sedang masuk" dan "sambungan terputus". */
+	const joinedOnce = ref(false)
+	/** Alasan tidak bisa masuk atau dikeluarkan; permainan berhenti di sini. */
+	const fatalMessage = ref<string | null>(null)
 
 	function connectPlayer(params: {
 		code: string
@@ -37,25 +44,22 @@ export function useGameSocket() {
 		socketRef.value = s
 
 		const storageKey = `petakuis_rt_${params.code}`
-		const savedToken =
-			typeof window !== 'undefined'
-				? window.localStorage.getItem(storageKey) || undefined
-				: undefined
 
 		s.on('connect', () => {
-			connected.value = true
 			s.emit('join', {
 				code: params.code,
 				nickname: params.nickname,
 				avatarId: 'adventurer',
 				colorway: params.colorway,
-				reconnectToken: savedToken,
+				// Dibaca setiap kali tersambung: tokennya baru ada sesudah masuk pertama kali, dan tanpa
+				// token server menganggap siswa yang sambungannya sempat putus sebagai pemain baru.
+				reconnectToken: window.localStorage.getItem(storageKey) || undefined,
 				role: 'player'
 			})
 		})
 
 		s.on('disconnect', () => {
-			connected.value = false
+			joined.value = false
 		})
 
 		s.on('joined', (payload: JoinedRoomResponse) => {
@@ -73,10 +77,15 @@ export function useGameSocket() {
 			store.myX = payload.spawnX
 			store.myY = payload.spawnY
 			store.isDemoRoom = Boolean(payload.isDemo)
+			store.teamCount = payload.teamCount
+			store.team = payload.team
+			store.dueAt = payload.dueAt
+			store.review = null
+			store.myRank = null
 
-			if (typeof window !== 'undefined') {
-				window.localStorage.setItem(storageKey, payload.reconnectToken)
-			}
+			window.localStorage.setItem(storageKey, payload.reconnectToken)
+			joined.value = true
+			joinedOnce.value = true
 			params.onJoined?.(payload)
 		})
 
@@ -101,10 +110,22 @@ export function useGameSocket() {
 
 		s.on(
 			'leaderboard',
-			(payload: { top10: LeaderboardEntry[]; totalPlayers: number }) => {
+			(payload: { top10: LeaderboardEntry[]; totalPlayers: number; teams?: TeamStanding[] }) => {
 				store.leaderboard = payload.top10
+				const mine = payload.top10.findIndex(e => e.id === store.playerId)
+				if (store.myRank && mine >= 0) store.myRank = { rank: mine + 1, total: payload.totalPlayers }
+				store.teams = payload.teams ?? []
 			}
 		)
+
+		s.on('review', (payload: { items: ReviewItem[], rank: number, totalPlayers: number }) => {
+			store.review = payload.items
+			store.myRank = { rank: payload.rank, total: payload.totalPlayers }
+		})
+
+		s.on('team:updated', (payload: { team: number }) => {
+			store.team = payload.team
+		})
 
 		s.on('accessible:updated', (payload: { isAccessibleMode: boolean }) => {
 			store.isAccessibleMode = payload.isAccessibleMode
@@ -118,7 +139,18 @@ export function useGameSocket() {
 		})
 
 		s.on('room:error', (payload: { message: string }) => {
-			store.showTransientError(payload.message)
+			if (joined.value) store.showTransientError(payload.message)
+			else if (store.sessionStatus !== 'ended' || !joinedOnce.value) {
+				fatalMessage.value = payload.message
+				store.activeQuestion = null
+			}
+		})
+
+		s.on('player:kicked', (payload: { reason: string }) => {
+			window.localStorage.removeItem(storageKey)
+			fatalMessage.value = payload.reason
+			store.activeQuestion = null
+			s.disconnect()
 		})
 
 		s.on('map:denied', (payload: { message: string }) => {
@@ -149,7 +181,8 @@ export function useGameSocket() {
 	function sendMove(x: number, y: number, dir: Direction) {
 		store.myX = x
 		store.myY = y
-		socketRef.value?.emit('move', [Math.round(x), Math.round(y), dir])
+		// volatile: gerakan saat sambungan putus dibuang, tidak menumpuk lalu dikirim sekaligus.
+		socketRef.value?.volatile.emit('move', [Math.round(x), Math.round(y), dir])
 	}
 
 	function requestOpenQuestion(objectId: string) {
@@ -164,6 +197,10 @@ export function useGameSocket() {
 		socketRef.value?.emit('accessible:toggle', { enabled })
 	}
 
+	function chooseTeam(team: number) {
+		socketRef.value?.emit('team:choose', { team })
+	}
+
 	function sendHostControl(payload: HostControlPayload) {
 		socketRef.value?.emit('host:control', payload)
 	}
@@ -171,7 +208,7 @@ export function useGameSocket() {
 	function disconnect() {
 		socketRef.value?.disconnect()
 		socketRef.value = null
-		connected.value = false
+		joined.value = false
 	}
 
 	onBeforeUnmount(() => {
@@ -180,13 +217,16 @@ export function useGameSocket() {
 
 	return {
 		socketRef,
-		connected,
+		joined,
+		joinedOnce,
+		fatalMessage,
 		connectPlayer,
 		changeRoomMap,
 		sendMove,
 		requestOpenQuestion,
 		submitAnswer,
 		toggleAccessibleMode,
+		chooseTeam,
 		sendHostControl,
 		disconnect
 	}

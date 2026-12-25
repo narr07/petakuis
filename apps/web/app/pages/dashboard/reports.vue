@@ -112,7 +112,7 @@
 				variant="subtle"
 				icon="i-lucide-database"
 				title="Laporan tersimpan otomatis"
-				description="Saat guru menekan Akhiri Sesi, skor per siswa dan per soal disimpan ke database, jadi tetap bisa dibuka dan diunduh setelah server dimulai ulang. Riwayat ini sementara tampil untuk semua guru sampai login guru aktif."
+				description="Skor per siswa dan per soal disimpan saat sesi diakhiri atau batas waktu tugas rumah tiba. Hanya kamu yang bisa membuka riwayat ini."
 			/>
 
 			<UPageCard

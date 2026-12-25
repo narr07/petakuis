@@ -23,7 +23,7 @@
 			items: [
 				'Akun: nama, alamat email, peran, kata sandi (hash), dan foto profil dari Google.',
 				'Semua sesi login, termasuk alamat IP dan jenis browser yang tercatat.',
-				'Kuis buatan guru beserta soal dan kunci jawabannya.',
+				'Kuis buatan guru beserta soal, gambar, dan kunci jawabannya.',
 				'Laporan sesi kuis yang dibuka guru, termasuk nama panggilan, jawaban, dan skor siswa di sesi tersebut.'
 			]
 		},

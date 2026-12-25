@@ -13,7 +13,8 @@ export type CompactPlayerTuple = [
 	y: number,
 	dir: Direction,
 	nickname: string,
-	colorway: AvatarColorway
+	colorway: AvatarColorway,
+	team?: number
 ]
 
 export type HostPlayerTuple = [
@@ -64,6 +65,9 @@ export interface JoinedRoomResponse {
 	spawnY: number
 	/** Room demo bawaan: pemain boleh mencoba mengganti peta. */
 	isDemo: boolean
+	teamCount: number
+	team?: number
+	dueAt?: string
 }
 
 export interface AnswerSubmitPayload {
@@ -81,6 +85,7 @@ export interface AnswerResultPayload {
 	speedRank: number | null
 	totalScore: number
 	correctAnswer?: string[]
+	explanation?: string
 	nextAssignedObjects: AssignedMapObject[]
 }
 

@@ -3,9 +3,11 @@
 	import {
 		MAP_CATALOG,
 		STARTER_QUIZZES,
+		TEAMS,
 		type HostPlayerTuple,
 		type LeaderboardEntry,
-		type MapTemplate
+		type MapTemplate,
+		type TeamStanding
 	} from '@petakuis/shared'
 
 	interface HostInitPayload {
@@ -20,12 +22,16 @@
 		/** Hanya guru dengan token host yang boleh mengendalikan sesi. */
 		canControl?: boolean
 		isDemo?: boolean
+		teamCount?: number
+		/** Tugas rumah: batas waktu (ISO). */
+		dueAt?: string
 	}
 
 	interface HostStatePayload {
 		status: 'lobby' | 'active' | 'paused' | 'ended'
 		players?: HostPlayerTuple[]
 		leaderboard?: LeaderboardEntry[]
+		teams?: TeamStanding[]
 	}
 
 	const route = useRoute()
@@ -41,9 +47,65 @@
 	const players = ref<HostPlayerTuple[]>([])
 	const leaderboard = ref<LeaderboardEntry[]>([])
 	const canControl = ref(false)
+	/** Sambungan terputus setelah sempat masuk: tombol kendali mati sampai server mengenali guru lagi. */
+	const offline = ref(false)
 	const isDemo = ref(false)
+	const teams = ref<TeamStanding[]>([])
+	const dueAt = ref<string>()
+
+	// Pengumuman juara terbuka sendiri saat sesi berakhir di depan guru; sesudahnya lewat tombol.
+	const showPodium = ref(false)
+	const initialized = ref(false)
+	watch(status, (now) => {
+		if (initialized.value && now === 'ended' && leaderboard.value.length) showPodium.value = true
+	})
+
+	const dueLabel = computed(() => dueAt.value
+		? new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeStyle: 'short' }).format(new Date(dueAt.value))
+		: '')
+	const finishedCount = computed(() => leaderboard.value.filter(e => e.answeredCount >= e.totalQuestions).length)
+
+	const { copy, copied } = useClipboard({ legacy: true })
+	function copyLink() {
+		copy(`${window.location.origin}/join?code=${code.value}`)
+	}
 	const accessError = ref<string | null>(null)
 	const toast = useToast()
+
+	const STATUS_LABEL = { lobby: 'Menunggu', active: 'Berjalan', paused: 'Dijeda', ended: 'Selesai' } as const
+
+	// Mengakhiri sesi dan mengeluarkan siswa tidak bisa dibatalkan, jadi ditanya dulu.
+	const pending = ref<{ action: 'end' | 'kick', playerId?: string, title: string, description: string, label: string } | null>(null)
+	const pendingOpen = computed({
+		get: () => pending.value !== null,
+		set: (open: boolean) => {
+			if (!open) pending.value = null
+		}
+	})
+
+	function askEnd() {
+		pending.value = {
+			action: 'end',
+			title: 'Akhiri sesi ini?',
+			description: 'Semua siswa berhenti bermain dan laporan disimpan. Sesi tidak bisa dilanjutkan lagi.',
+			label: 'Akhiri sesi'
+		}
+	}
+
+	function askKick(entry: LeaderboardEntry) {
+		pending.value = {
+			action: 'kick',
+			playerId: entry.id,
+			title: `Keluarkan ${entry.nickname}?`,
+			description: 'Skor dan jawabannya di sesi ini ikut terhapus dari laporan.',
+			label: 'Keluarkan'
+		}
+	}
+
+	function confirmPending() {
+		if (pending.value) sendControl(pending.value.action, pending.value.playerId)
+		pending.value = null
+	}
 
 	let socket: Socket | null = null
 
@@ -68,6 +130,13 @@
 				role: 'host',
 				hostToken: readHostToken(code.value)
 			})
+		})
+
+		// Perintah yang ditekan saat putus akan terkirim sebelum server mengenali guru, lalu diabaikan.
+		socket.on('disconnect', () => {
+			offline.value = true
+			canControl.value = false
+			pending.value = null
 		})
 
 		socket.on('room:error', (payload: { message: string }) => {
@@ -95,13 +164,19 @@
 			leaderboard.value = payload.leaderboard || []
 			canControl.value = Boolean(payload.canControl)
 			isDemo.value = Boolean(payload.isDemo)
+			dueAt.value = payload.dueAt
 			accessError.value = null
+			offline.value = false
+			nextTick(() => {
+				initialized.value = true
+			})
 		})
 
 		socket.on('host:state', (payload: HostStatePayload) => {
 			status.value = payload.status
 			players.value = payload.players || []
 			leaderboard.value = payload.leaderboard || []
+			teams.value = payload.teams || []
 		})
 
 		socket.on('session:status', (payload: { status: 'lobby' | 'active' | 'paused' | 'ended' }) => {
@@ -127,6 +202,17 @@
 
 <template>
 	<UContainer class="py-8 sm:py-10">
+		<UModal v-model:open="pendingOpen" :title="pending?.title" :description="pending?.description">
+			<template #footer>
+				<div class="flex w-full justify-end gap-2">
+					<UButton label="Batal" color="neutral" variant="outline" @click="pendingOpen = false" />
+					<UButton :label="pending?.label" color="error" @click="confirmPending" />
+				</div>
+			</template>
+		</UModal>
+
+		<GamePodium v-model:open="showPodium" :title="quizTitle" :entries="leaderboard" :teams="teams" />
+
 		<UEmpty
 			v-if="accessError"
 			icon="i-lucide-lock"
@@ -138,7 +224,17 @@
 
 		<template v-else>
 		<UAlert
-			v-if="!canControl"
+			v-if="offline"
+			role="status"
+			class="mb-6"
+			color="warning"
+			variant="subtle"
+			icon="i-lucide-wifi-off"
+			title="Sambungan terputus"
+			description="Sedang menyambung lagi. Permainan siswa dan skornya tetap aman di server."
+		/>
+		<UAlert
+			v-else-if="!canControl"
 			class="mb-6"
 			color="info"
 			variant="subtle"
@@ -160,7 +256,10 @@
 							size="md"
 							icon="i-lucide-projector"
 						>
-							Layar Host Guru · {{ status.toUpperCase() }}
+							Layar Host Guru · {{ STATUS_LABEL[status] }}
+						</UBadge>
+						<UBadge v-if="dueAt" color="info" variant="subtle" size="md" icon="i-lucide-house">
+							Tugas rumah
 						</UBadge>
 						<UBadge color="primary" variant="subtle" size="md">
 							{{ subject }} · Mode {{ mode === 'free' ? 'Bebas' : 'Berurutan' }}
@@ -193,24 +292,29 @@
 					<h1 class="text-2xl font-black tracking-tight sm:text-3xl text-highlighted">
 						{{ quizTitle }}
 					</h1>
-					<p class="mt-1 text-sm text-muted">
+					<p v-if="dueAt" class="mt-1 text-sm text-muted">
+						Bagikan tautan atau PIN ke siswa. Tugas ditutup otomatis <strong class="text-highlighted">{{ dueLabel }}</strong>,
+						lalu nilainya tersimpan di laporan. Halaman ini boleh ditutup.
+						<span class="mt-1 block">{{ finishedCount }} dari {{ leaderboard.length }} siswa yang masuk sudah selesai.</span>
+					</p>
+					<p v-else class="mt-1 text-sm text-muted">
 						Minta siswa membuka tautan <strong class="text-highlighted">/join</strong> melalui ponsel atau laptop kelas, lalu masukkan kode PIN di samping.
 					</p>
 
 					<!-- Tombol Kendali Sesi -->
 					<div class="mt-4 flex flex-wrap items-center gap-2">
 						<UButton
-							v-if="status !== 'active'"
+							v-if="status === 'lobby' || status === 'paused'"
 							color="success"
 							variant="solid"
 							size="md"
 							icon="i-lucide-play"
-							label="Mulai / Lanjutkan Sesi"
+							:label="status === 'paused' ? 'Lanjutkan Sesi' : 'Mulai Sesi'"
 							:disabled="!canControl"
 							@click="sendControl('start')"
 						/>
 						<UButton
-							v-if="status === 'active'"
+							v-if="status === 'active' && !dueAt"
 							color="warning"
 							variant="solid"
 							size="md"
@@ -220,13 +324,29 @@
 							@click="sendControl('pause')"
 						/>
 						<UButton
+							v-if="status === 'ended' && leaderboard.length"
+							size="md"
+							icon="i-lucide-trophy"
+							label="Tampilkan peringkat akhir"
+							@click="showPodium = true"
+						/>
+						<UButton
+							v-if="!isDemo && status !== 'ended'"
+							color="neutral"
+							variant="outline"
+							size="md"
+							:icon="copied ? 'i-lucide-check' : 'i-lucide-link'"
+							:label="copied ? 'Tautan tersalin' : 'Salin tautan'"
+							@click="copyLink"
+						/>
+						<UButton
 							color="error"
 							variant="outline"
 							size="md"
 							icon="i-lucide-square"
-							label="Akhiri Sesi"
-							:disabled="!canControl"
-							@click="sendControl('end')"
+							:label="dueAt ? 'Tutup Tugas' : 'Akhiri Sesi'"
+							:disabled="!canControl || status === 'ended'"
+							@click="askEnd"
 						/>
 					</div>
 				</div>
@@ -252,7 +372,7 @@
 		<!-- Konten Utama: Mini Map Radar + Papan Skor Siswa -->
 		<div class="mt-6 grid gap-6 lg:grid-cols-12">
 			<!-- Radar Peta Kelas Live -->
-			<UCard class="lg:col-span-7" :ui="{ header: 'border-b border-default', body: 'p-4 sm:p-5' }">
+			<UCard class="lg:col-span-7" :class="{ 'lg:row-span-2': teams.length }" :ui="{ header: 'border-b border-default', body: 'p-4 sm:p-5' }">
 				<template #header>
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<div class="flex items-center gap-2">
@@ -336,8 +456,21 @@
 				</div>
 			</UCard>
 
+			<!-- Skor tim -->
+			<UCard v-if="teams.length" class="lg:col-span-5 lg:col-start-8" :ui="{ header: 'border-b border-default', body: 'p-4 sm:p-5' }">
+				<template #header>
+					<div class="flex items-center gap-2">
+						<UIcon name="i-lucide-users" class="size-5 text-primary" />
+						<h2 class="text-base font-bold text-highlighted">
+							Skor Tim (rata-rata)
+						</h2>
+					</div>
+				</template>
+				<GameTeamStandings :teams="teams" />
+			</UCard>
+
 			<!-- Live Leaderboard & Kelola Siswa -->
-			<UCard class="lg:col-span-5" :ui="{ header: 'border-b border-default', body: 'p-4 sm:p-5' }">
+			<UCard class="lg:col-span-5" :class="{ 'lg:col-start-8': teams.length }" :ui="{ header: 'border-b border-default', body: 'p-4 sm:p-5' }">
 				<template #header>
 					<div class="flex items-center justify-between">
 						<div class="flex items-center gap-2">
@@ -381,6 +514,14 @@
 								<span class="text-sm font-bold text-highlighted">
 									{{ entry.nickname }}
 								</span>
+								<span
+									v-if="entry.team !== undefined"
+									role="img"
+									class="size-3 rounded-full"
+									:style="{ backgroundColor: TEAMS[entry.team]?.color }"
+									:aria-label="`Tim ${TEAMS[entry.team]?.label}`"
+									:title="`Tim ${TEAMS[entry.team]?.label}`"
+								/>
 							</div>
 							<p class="mt-0.5 text-xs text-muted">
 								Terjawab {{ entry.answeredCount }}/{{ entry.totalQuestions }} soal ({{ entry.correctCount }} benar)
@@ -398,7 +539,8 @@
 								icon="i-lucide-user-x"
 								title="Keluarkan dari sesi"
 								:disabled="!canControl"
-								@click="sendControl('kick', entry.id)"
+								:aria-label="`Keluarkan ${entry.nickname} dari sesi`"
+								@click="askKick(entry)"
 							/>
 						</div>
 					</div>

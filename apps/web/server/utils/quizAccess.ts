@@ -1,5 +1,6 @@
-import { GAME_CONSTANTS, NPC_CHARACTERS, type QuizDefinition, type QuizQuestion } from '@petakuis/shared'
+import { GAME_CONSTANTS, MAX_EXPLANATION_LENGTH, NPC_CHARACTERS, type QuizDefinition, type QuizQuestion } from '@petakuis/shared'
 import type { CurrentUser } from './auth'
+import { cleanImageUrl } from './questionImage'
 
 /** Bidang kuis yang boleh diisi guru (id, pemilik, dan waktu diatur server). */
 export type QuizInput = Omit<QuizDefinition, 'id' | 'ownerName' | 'createdAt' | 'updatedAt'>
@@ -42,8 +43,11 @@ export function normalizeQuizInput(body: Partial<QuizDefinition>): QuizInput {
 			id: q.id || `q-${idx + 1}`,
 			type: q.type || 'multiple',
 			prompt: q.prompt.trim(),
-			imageUrl: q.imageUrl,
+			imageUrl: cleanImageUrl(q.imageUrl),
 			hint: q.hint,
+			explanation: typeof q.explanation === 'string'
+				? q.explanation.trim().slice(0, MAX_EXPLANATION_LENGTH) || undefined
+				: undefined,
 			options: q.options || [],
 			answer: q.answer || ['a'],
 			isMultipleAnswer: Boolean(q.isMultipleAnswer),
@@ -70,12 +74,12 @@ export function canManageQuiz(current: CurrentUser | null, ownerId: string | nul
 }
 
 /**
- * Versi kuis untuk publik: kunci jawaban dikosongkan. Penilaian tetap di game server, yang
+ * Versi kuis untuk publik: kunci jawaban dan pembahasan dikosongkan. Penilaian tetap di game server, yang
  * menerima kuis utuh langsung dari server web, bukan dari browser.
  */
 export function publicQuiz(quiz: QuizDefinition): QuizDefinition {
 	return {
 		...quiz,
-		questions: quiz.questions.map((q): QuizQuestion => ({ ...q, answer: [] }))
+		questions: quiz.questions.map((q): QuizQuestion => ({ ...q, answer: [], explanation: undefined }))
 	}
 }

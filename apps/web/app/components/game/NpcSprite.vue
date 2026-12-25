@@ -1,13 +1,14 @@
 <script lang="ts">
-	// Satu pewaktu untuk semua sprite supaya animasi diam serempak dan murah.
-	</script>
-
-<script setup lang="ts">
+	import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 	import { getNpcCharacter } from '@petakuis/shared'
-const npcTick = ref(0)
+
+	// Satu pewaktu untuk semua sprite supaya animasi diam serempak dan murah.
+	const npcTick = ref(0)
 	let npcTickUsers = 0
 	let npcTickTimer: ReturnType<typeof setInterval> | null = null
+</script>
 
+<script setup lang="ts">
 	const props = withDefaults(
 		defineProps<{
 			npcId?: string

@@ -26,6 +26,10 @@ const AVATARS := {
 	"oranye-bata": "Villager2",
 }
 
+## Warga yang berjalan di peta (hiasan): public/warga/<nama>.png, tata letak frame sama persis.
+## Sudah dibuat sekali; tambahkan ke AVATARS dan pindahkan hasilnya bila perlu dibuat ulang.
+##   kakek = OldMan, petani = OldMan3, paman = Noble, peladang = Inspector
+
 ## [kolom arah, baris] untuk tiap frame keluaran.
 const FRAMES := [
 	[0, 0], [1, 0], [2, 0],

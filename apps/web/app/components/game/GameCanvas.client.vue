@@ -23,6 +23,9 @@
 		nearbyPlayers: CompactPlayerTuple[]
 		nextTargetObject: AssignedMapObject | null
 		disabled?: boolean
+		/** Air berkilau dan warga berjalan. */
+		alive?: boolean
+		night?: boolean
 	}>()
 
 	const emit = defineEmits<{
@@ -169,27 +172,6 @@
 		)
 	}
 
-	function getGbaSpriteFrame(
-		dir: Direction,
-		moving: boolean,
-		stepPhase: number
-	): {
-		frameIdx: number
-		flipX: boolean
-	} {
-		if (dir === 'down') {
-			if (!moving || stepPhase % 2 === 0) return { frameIdx: 0, flipX: false }
-			return { frameIdx: stepPhase === 1 ? 3 : 4, flipX: false }
-		}
-		if (dir === 'up') {
-			if (!moving || stepPhase % 2 === 0) return { frameIdx: 1, flipX: false }
-			return { frameIdx: stepPhase === 1 ? 5 : 6, flipX: false }
-		}
-		const flipX = dir === 'right'
-		if (!moving || stepPhase % 2 === 0) return { frameIdx: 2, flipX }
-		return { frameIdx: stepPhase === 1 ? 7 : 8, flipX }
-	}
-
 	const mySpriteFrame = computed(() =>
 		getGbaSpriteFrame(localDir.value, isMoving.value, walkStepTick.value)
 	)
@@ -235,6 +217,11 @@
 
 	function handleKeyUp(e: KeyboardEvent) {
 		pressedKeys.delete(e.key.toLowerCase())
+	}
+
+	// Pindah jendela saat tombol ditekan: tanpa ini karakter terus berjalan sendiri.
+	function releaseKeys() {
+		pressedKeys.clear()
 	}
 
 	function tryInteractNearest() {
@@ -391,6 +378,7 @@
 		localY.value = safe.y
 		window.addEventListener('keydown', handleKeyDown)
 		window.addEventListener('keyup', handleKeyUp)
+		window.addEventListener('blur', releaseKeys)
 		tick(performance.now())
 		loopTimerId = setInterval(() => {
 			tick(performance.now())
@@ -400,6 +388,7 @@
 	onBeforeUnmount(() => {
 		window.removeEventListener('keydown', handleKeyDown)
 		window.removeEventListener('keyup', handleKeyUp)
+		window.removeEventListener('blur', releaseKeys)
 		if (loopTimerId) clearInterval(loopTimerId)
 	})
 </script>
@@ -414,7 +403,7 @@
 	>
 		<!-- GBA / ZEP World Camera Container -->
 		<div
-			class="absolute origin-top-left"
+			class="absolute isolate z-0 origin-top-left"
 			:style="{
 				width: `${mapW}px`,
 				height: `${mapH}px`,
@@ -430,6 +419,7 @@
 				class="pointer-events-none absolute inset-0 h-full w-full select-none"
 				style="image-rendering: pixelated"
 			>
+			<GameMapLife v-if="alive" :map-config="mapConfig" :tile-px="tilePx" :depth="getYDepth" />
 
 			<!-- Tap-to-move Target Ring -->
 			<div
@@ -453,6 +443,12 @@
 				}"
 				@pointerdown.stop="handleObjectClick(obj)"
 			>
+				<!-- Cahaya lentera: pos yang belum dijawab tetap mudah ditemukan saat malam -->
+				<div
+					v-if="night && !obj.answered"
+					class="pointer-events-none absolute bottom-0 left-1/2 -z-10 size-44 -translate-x-1/2 translate-y-1/4 rounded-full"
+					style="background: radial-gradient(circle, rgba(255, 214, 102, 0.85), rgba(255, 190, 80, 0.35) 40%, transparent 70%)"
+				/>
 				<div
 					v-if="obj.answered"
 					v-show="!disabled"
@@ -565,6 +561,14 @@
 				</span>
 			</div>
 		</div>
+
+		<!-- Malam: gelap kebiruan, terang di sekitar pemain (kamera selalu berpusat di pemain) -->
+		<div
+			v-if="night"
+			data-malam
+			class="pointer-events-none absolute inset-0 z-10"
+			style="background: radial-gradient(circle at center, transparent 90px, rgba(13, 20, 66, 0.35) 200px, rgba(13, 20, 66, 0.62) 380px)"
+		/>
 
 		<!-- Navigator Compass Pill -->
 		<div

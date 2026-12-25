@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import type { GameMode } from '@petakuis/shared'
+import { MAX_HOMEWORK_DAYS, type GameMode } from '@petakuis/shared'
 import { getQuizRecord, recordGameSession } from '../../utils/store'
 
 const MAX_CODE_ATTEMPTS = 5
@@ -12,7 +12,19 @@ export default defineEventHandler(async (event) => {
 		mode?: GameMode
 		mapId?: string
 		autoStart?: boolean
+		/** Tugas rumah: batas waktu (ISO). */
+		dueAt?: string
+		teamCount?: number
 	}>(event)
+
+	const due = body.dueAt === undefined ? null : Date.parse(body.dueAt)
+	if (due !== null && !(due > Date.now() && due <= Date.now() + (MAX_HOMEWORK_DAYS + 1) * 86_400_000)) {
+		throw createError({
+			statusCode: 400,
+			statusMessage: `Batas waktu tugas harus di masa depan, paling lama ${MAX_HOMEWORK_DAYS} hari.`
+		})
+	}
+	const started = Boolean(body.autoStart) || due !== null
 
 	const record = await getQuizRecord(body.quizId)
 	// Kuis publik boleh dipakai guru mana pun; kuis privat hanya oleh pemiliknya (dan admin).
@@ -47,7 +59,9 @@ export default defineEventHandler(async (event) => {
 					code,
 					quiz: sessionQuiz,
 					hostToken,
-					autoStart: Boolean(body.autoStart)
+					autoStart: started,
+					dueAt: due === null ? undefined : new Date(due).toISOString(),
+					teamCount: body.teamCount
 				})
 			})
 		} catch {
@@ -70,7 +84,7 @@ export default defineEventHandler(async (event) => {
 		await recordGameSession({
 			code,
 			quiz: sessionQuiz,
-			status: body.autoStart ? 'active' : 'lobby',
+			status: started ? 'active' : 'lobby',
 			ownerId: current.id
 		})
 

@@ -2,6 +2,7 @@
 	import {
 		GAME_CONSTANTS,
 		INDONESIAN_SUBJECTS,
+		MAX_EXPLANATION_LENGTH,
 		NPC_CHARACTERS,
 		SCHOOL_LEVEL_OPTIONS,
 		type GameMode,
@@ -101,6 +102,35 @@
 	const aiPasted = ref('')
 
 	const saving = ref(false)
+	const { askOptions, launch } = useLaunchSession()
+
+	// ---- Gambar soal: diperkecil di browser, lalu diunggah saat dipilih atau ditempel (Ctrl+V).
+	const imageUploading = ref(false)
+
+	async function setQuestionImage(q: QuizQuestion, file: File | null | undefined) {
+		if (!file || imageUploading.value) return
+		imageUploading.value = true
+		try {
+			q.imageUrl = await uploadQuestionImage(file)
+		} catch (err: unknown) {
+			toast.add({
+				title: 'Gambar belum terunggah',
+				description: (err as Error).message,
+				icon: 'i-lucide-circle-alert',
+				color: 'error'
+			})
+		} finally {
+			imageUploading.value = false
+		}
+	}
+
+	function onPasteImage(q: QuizQuestion, e: ClipboardEvent) {
+		const file = Array.from(e.clipboardData?.files ?? []).find(f => f.type.startsWith('image/'))
+		// Salinan dari Word/Excel membawa teks sekaligus gambarnya; yang dimaksud guru adalah teksnya.
+		if (!file || e.clipboardData?.getData('text/plain')) return
+		e.preventDefault()
+		setQuestionImage(q, file)
+	}
 
 	const questions = ref<QuizQuestion[]>(editQuiz ? structuredClone(editQuiz.questions) : [
 		{
@@ -468,6 +498,10 @@
 			title.value = `Kuis ${subject.value} (${gradeLabel.value})`
 		}
 
+		// Ditanya sebelum menyimpan: membatalkan tidak meninggalkan kuis tersimpan ganda.
+		const options = launchNow ? await askOptions() : null
+		if (launchNow && !options) return
+
 		saving.value = true
 		try {
 			const saved = await $fetch<{
@@ -498,22 +532,9 @@
 				}
 			})
 
-			if (launchNow) {
-				const session = await $fetch<{
-					ok: boolean
-					code: string
-					hostToken: string
-				}>('/api/sessions', {
-					method: 'POST',
-					body: {
-						quizId: saved.quiz.id,
-						mode: selectedMode.value,
-						mapId: selectedMapId.value,
-						autoStart: true
-					}
-				})
-				rememberHostToken(session.code, session.hostToken)
-				await router.push(`/host/${session.code}`)
+			if (options) {
+				// Kuisnya sudah tersimpan: bila kelas gagal dibuka, guru melanjutkan dari koleksi kuis.
+				if (!await launch(saved.quiz.id, options)) await router.push('/dashboard/quizzes')
 			} else {
 				toast.add({
 					title: isEditing ? 'Perubahan tersimpan' : 'Kuis tersimpan',
@@ -800,7 +821,7 @@
 						description="Setelah menjawab, siswa melihat jawaban yang benar."
 						class="sm:col-span-2"
 					>
-						<USwitch v-model="showIncorrectAnswer" label="Tampilkan kunci jawaban ke siswa" />
+						<USwitch v-model="showIncorrectAnswer" label="Tampilkan kunci dan pembahasan ke siswa" />
 					</UFormField>
 
 					<!-- Nama Pengajar / Sekolah -->
@@ -871,6 +892,7 @@
 									<span class="flex items-center gap-1 text-xs text-muted">
 										<UIcon :name="typeLabels[item.type]?.icon ?? 'i-lucide-circle-help'" class="size-3.5" />
 										{{ typeLabels[item.type]?.label }}
+										<UIcon v-if="item.imageUrl" name="i-lucide-image" class="size-3.5" aria-label="Bergambar" />
 									</span>
 								</span>
 								<UIcon
@@ -978,6 +1000,39 @@
 								:maxrows="6"
 								size="lg"
 								class="w-full"
+								@paste="onPasteImage(q, $event)"
+							/>
+						</UFormField>
+
+						<!-- Gambar soal -->
+						<UFormField label="Gambar" hint="Opsional">
+							<div v-if="q.imageUrl" class="flex flex-wrap items-end gap-3">
+								<img
+									:src="q.imageUrl"
+									:alt="`Gambar soal ${activeIndex + 1}`"
+									class="max-h-48 max-w-full rounded-lg border border-default bg-white object-contain"
+								>
+								<UButton
+									icon="i-lucide-trash-2"
+									label="Hapus gambar"
+									color="error"
+									variant="soft"
+									size="sm"
+									@click="q.imageUrl = undefined"
+								/>
+							</div>
+							<UFileUpload
+								v-else
+								:model-value="null"
+								accept="image/*"
+								:icon="imageUploading ? 'i-lucide-loader-circle' : 'i-lucide-image-plus'"
+								:label="imageUploading ? 'Mengunggah gambar...' : 'Pilih atau seret gambar'"
+								description="Bisa juga ditempel (Ctrl+V) di kotak pertanyaan. Gambar diperkecil otomatis."
+								:preview="false"
+								:disabled="imageUploading"
+								:ui="{ icon: imageUploading ? 'animate-spin' : '' }"
+								class="min-h-28 w-full"
+								@update:model-value="setQuestionImage(q, $event as File | null)"
 							/>
 						</UFormField>
 
@@ -1039,6 +1094,18 @@
 								size="lg"
 								class="w-full"
 								@update:model-value="onAnswerInput(q, $event)"
+							/>
+						</UFormField>
+
+						<UFormField label="Pembahasan" hint="Opsional" help="Dibaca siswa setelah menjawab dan di akhir kuis.">
+							<UTextarea
+								v-model="q.explanation"
+								placeholder="Jelaskan singkat mengapa jawabannya benar..."
+								autoresize
+								:rows="2"
+								:maxrows="5"
+								:maxlength="MAX_EXPLANATION_LENGTH"
+								class="w-full"
 							/>
 						</UFormField>
 

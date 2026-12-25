@@ -13,7 +13,7 @@
 				'Akun guru: nama, alamat email, peran, dan kata sandi dalam bentuk hash (kata sandi asli tidak pernah disimpan). Akun hanya untuk guru; siswa tidak membuat akun.',
 				'Login dengan Google: nama, alamat email, dan foto profil dari akun Google. Kami tidak meminta akses ke Gmail, Drive, kontak, atau data Google lainnya.',
 				'Sesi login: cookie sesi, alamat IP, dan jenis browser, untuk menjaga akun tetap masuk dan mendeteksi penyalahgunaan.',
-				'Kuis buatan guru: judul, soal, kunci jawaban, dan peta yang dipilih.',
+				'Kuis buatan guru: judul, soal, gambar soal, kunci jawaban, dan peta yang dipilih. Data lokasi pada foto dibuang sebelum gambar diunggah. Jangan memakai foto siswa sebagai gambar soal.',
 				'Permainan: nama panggilan yang diketik siswa, jawaban, skor, dan waktu menjawab dalam satu sesi kuis. Siswa bermain dengan PIN tanpa akun dan tanpa email. Laporan sesi hanya bisa dibuka guru yang membuka sesi itu dan admin.'
 			]
 		},
@@ -41,7 +41,7 @@
 		},
 		{
 			title: 'Penyimpanan dan keamanan',
-			paragraphs: ['Data disimpan di server Petakuis dan dikirim melalui HTTPS. Akses kontrol sesi dilindungi token khusus guru, dan kunci jawaban tidak dikirim ke browser siswa.']
+			paragraphs: ['Data disimpan di server Petakuis dan dikirim melalui HTTPS. Akses kontrol sesi dilindungi token khusus guru, dan kunci jawaban tidak dikirim ke browser siswa sebelum soalnya dijawab. Sesi yang sedang berjalan, termasuk tugas rumah, disimpan sementara di server permainan dan dihapus paling lambat sehari setelah selesai.']
 		},
 		{
 			title: 'Hak kamu',
@@ -65,7 +65,7 @@
 	<LegalPage
 		title="Kebijakan Privasi"
 		description="Ringkas dan jujur: data apa yang disimpan Petakuis, untuk apa, dan cara menghapusnya."
-		updated="17 November 2026"
+		updated="26 Desember 2026"
 		:sections="sections"
 	/>
 </template>

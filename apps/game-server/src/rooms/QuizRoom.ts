@@ -1,12 +1,16 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import {
+	answerText,
+	AVATAR_COLORWAYS,
 	buildAssignedObjects,
 	calculateScore,
 	evaluateAnswer,
 	GAME_CONSTANTS,
 	isFootBoxWalkable,
 	MAP_CATALOG,
+	normalizeTeamCount,
 	slideMovePlayer,
+	teamStandings,
 	type AnswerResultPayload,
 	type AnswerSubmitPayload,
 	type AssignedMapObject,
@@ -21,6 +25,7 @@ import {
 	type MapTemplate,
 	type PublicQuestionPayload,
 	type QuizDefinition,
+	type ReviewItem,
 	type SessionEndPayload,
 	type SessionReportData
 } from '@petakuis/shared'
@@ -47,7 +52,35 @@ export interface AnswerRecord {
 /** Room demo menghapus pemain yang sudah keluar selama ini (room demo hidup terus). */
 const DEMO_STALE_PLAYER_MS = 10 * 60_000
 
+/** Room tanpa siapa pun selama ini dibuang dari memori; yang belum berakhir disimpan dulu laporannya. */
+export const IDLE_ROOM_MS = 24 * 60 * 60_000
+
+const DIRECTIONS: Direction[] = ['down', 'left', 'right', 'up']
+
+/** Membuang room yang sudah lama kosong supaya memori dan timer tidak terus bertambah. */
+export function sweepIdleRooms(rooms: Map<string, QuizRoom>, now = Date.now()): void {
+	for (const [code, room] of rooms) {
+		if (room.dueAt && now >= Date.parse(room.dueAt)) room.endSession()
+		const openHomework = room.dueAt && room.status !== 'ended'
+		if (room.isDemo || openHomework || room.idleSince === null || now - room.idleSince < IDLE_ROOM_MS) continue
+		room.endSession()
+		room.destroy()
+		rooms.delete(code)
+	}
+}
+
+/** Waktu menjawab yang dicatat paling lama 10 menit: soal bisa ditinggal terbuka semalaman. */
+const MAX_RESPONSE_MS = 10 * 60_000
+
+export interface RoomOptions {
+	/** Tugas rumah: batas waktu (ISO). Room tetap hidup dan siswa mengerjakan kapan saja sampai saat itu. */
+	dueAt?: string
+	/** 0 = tanpa tim. */
+	teamCount?: number
+}
+
 interface InternalPlayer {
+	team?: number
 	/** Waktu terputus; kosong selama tersambung. */
 	disconnectedAt?: number
 	id: string
@@ -71,7 +104,30 @@ interface InternalPlayer {
 	connected: boolean
 }
 
+type PlayerSnapshot = Omit<InternalPlayer, 'answeredQuestionIds' | 'passedQuestionIds' | 'firstOpenedAt'> & {
+	answeredQuestionIds: string[]
+	firstOpenedAt: Array<[string, number]>
+}
+
+export interface RoomSnapshot extends RoomOptions {
+	code: string
+	hostToken: string
+	quiz: QuizDefinition
+	status: QuizRoom['status']
+	startedAt: string | null
+	endedAt: string | null
+	pausedAt: number | null
+	mapId: string
+	players: PlayerSnapshot[]
+	questionCorrectCounts: Array<[string, number]>
+	answerRecords: AnswerRecord[]
+}
+
 export class QuizRoom {
+	public readonly dueAt?: string
+	public readonly teamCount: number
+	/** Ada perubahan yang belum ditulis ke simpanan (lihat snapshot.ts). */
+	public dirty = true
 	public readonly code: string
 	public readonly hostToken: string
 	/** Room demo: layar host boleh dibuka siapa saja untuk memantau, dan peta boleh diganti pemain. */
@@ -82,6 +138,9 @@ export class QuizRoom {
 	public startedAt: string | null = null
 	public endedAt: string | null = null
 
+	/** Sejak kapan tidak ada siswa maupun layar guru yang tersambung; null selama ada. */
+	public idleSince: number | null = Date.now()
+	private pausedAt: number | null = null
 	private io: Server
 	private players = new Map<string, InternalPlayer>()
 	private reconnectIndex = new Map<string, string>()
@@ -97,7 +156,9 @@ export class QuizRoom {
 	/** Dipanggil sekali saat sesi berakhir, misalnya untuk menyimpan laporan ke web. */
 	public onEnd: ((report: SessionReportData) => void) | null = null
 
-	constructor(io: Server, code: string, quiz: QuizDefinition, hostToken: string, isDemo = false) {
+	constructor(io: Server, code: string, quiz: QuizDefinition, hostToken: string, isDemo = false, options: RoomOptions = {}) {
+		this.dueAt = options.dueAt
+		this.teamCount = normalizeTeamCount(options.teamCount)
 		this.io = io
 		this.code = code
 		this.quiz = quiz
@@ -106,6 +167,50 @@ export class QuizRoom {
 		const foundMap = MAP_CATALOG.find((m) => m.id === quiz.mapId)
 		this.mapConfig = (foundMap ?? MAP_CATALOG[0]) as MapTemplate
 		this.startLoops()
+	}
+
+	public toSnapshot(): RoomSnapshot {
+		return {
+			code: this.code,
+			hostToken: this.hostToken,
+			quiz: this.quiz,
+			dueAt: this.dueAt,
+			teamCount: this.teamCount,
+			status: this.status,
+			startedAt: this.startedAt,
+			endedAt: this.endedAt,
+			pausedAt: this.pausedAt,
+			mapId: this.mapConfig.id,
+			players: [...this.players.values()].map(({ passedQuestionIds: _, ...p }) => ({
+				...p,
+				answeredQuestionIds: [...p.answeredQuestionIds],
+				firstOpenedAt: [...p.firstOpenedAt]
+			})),
+			questionCorrectCounts: [...this.questionCorrectCounts],
+			answerRecords: this.answerRecords
+		}
+	}
+
+	public static fromSnapshot(io: Server, s: RoomSnapshot): QuizRoom {
+		const room = new QuizRoom(io, s.code, { ...s.quiz, mapId: s.mapId }, s.hostToken, false, s)
+		room.status = s.status
+		room.startedAt = s.startedAt
+		room.endedAt = s.endedAt
+		room.pausedAt = s.pausedAt
+		room.questionCorrectCounts = new Map(s.questionCorrectCounts)
+		room.answerRecords = s.answerRecords
+		for (const p of s.players) {
+			room.players.set(p.id, {
+				...p,
+				connected: false,
+				answeredQuestionIds: new Set(p.answeredQuestionIds),
+				passedQuestionIds: new Set(),
+				firstOpenedAt: new Map(p.firstOpenedAt)
+			})
+			room.reconnectIndex.set(p.reconnectToken, p.id)
+		}
+		if (room.status === 'ended') room.destroy()
+		return room
 	}
 
 	private get effectiveTilePx(): number {
@@ -206,6 +311,8 @@ export class QuizRoom {
 			mapConfig: this.mapConfig,
 			totalQuestions: this.quiz.questions.length,
 			leaderboard: this.getLeaderboard(),
+			teamCount: this.teamCount,
+			dueAt: this.dueAt,
 			canControl: this.hostControllerIds.has(socketId),
 			isDemo: this.isDemo
 		})
@@ -220,6 +327,7 @@ export class QuizRoom {
 				})
 				return
 			}
+			this.idleSince = null
 			socket.join(`room:${this.code}`)
 			socket.join(`host:${this.code}`)
 			this.hostSocketIds.add(socket.id)
@@ -230,8 +338,6 @@ export class QuizRoom {
 			this.broadcastHostState()
 			return
 		}
-
-		socket.join(`room:${this.code}`)
 
 		if (this.isDemo) this.pruneStalePlayers()
 
@@ -255,6 +361,14 @@ export class QuizRoom {
 				player = undefined
 			}
 		}
+
+		if (!player && this.status === 'ended') {
+			socket.emit('room:error', { message: 'Sesi ini sudah berakhir. Minta PIN baru ke gurumu.' })
+			return
+		}
+		const colorway = AVATAR_COLORWAYS.find((c) => c.id === payload.colorway)?.id
+		this.idleSince = null
+		socket.join(`room:${this.code}`)
 
 		if (!player) {
 			const playerId = 'p_' + randomUUID().slice(0, 8)
@@ -281,11 +395,12 @@ export class QuizRoom {
 
 			player = {
 				id: playerId,
+				team: this.smallestTeam(),
 				socketId: socket.id,
 				reconnectToken,
 				nickname: sanitizeNickname(payload.nickname),
-				avatarId: payload.avatarId || 'adventurer',
-				colorway: payload.colorway || 'merah-putih',
+				avatarId: 'adventurer',
+				colorway: colorway ?? 'merah-putih',
 				x: spawnX,
 				y: spawnY,
 				dir: 'down',
@@ -310,8 +425,8 @@ export class QuizRoom {
 			if (payload.nickname) {
 				player.nickname = sanitizeNickname(payload.nickname)
 			}
-			if (payload.colorway) {
-				player.colorway = payload.colorway
+			if (colorway) {
+				player.colorway = colorway
 			}
 		}
 
@@ -331,16 +446,75 @@ export class QuizRoom {
 			answeredQuestionIds: Array.from(player.answeredQuestionIds),
 			spawnX: player.x,
 			spawnY: player.y,
-			isDemo: this.isDemo
+			isDemo: this.isDemo,
+			teamCount: this.teamCount,
+			team: player.team,
+			dueAt: this.dueAt
 		}
 
+		this.dirty = true
 		socket.emit('joined', response)
+		this.emitReview(player)
+		if (player.isAccessibleMode) {
+			socket.emit('accessible:updated', { isAccessibleMode: true })
+		}
 		logGameEvent('info', `room:${this.code}`, `Player joined: ${player.nickname} (${player.id})`, {
 			colorway: player.colorway,
 			totalPlayers: this.players.size
 		})
 		this.broadcastLeaderboard()
 		this.broadcastHostState()
+	}
+
+	/** Pemain baru masuk tim yang anggotanya paling sedikit. */
+	private smallestTeam(): number | undefined {
+		if (!this.teamCount) return undefined
+		const sizes = new Array<number>(this.teamCount).fill(0)
+		for (const p of this.players.values()) if (p.team !== undefined) sizes[p.team]!++
+		return sizes.indexOf(Math.min(...sizes))
+	}
+
+	/** Pindah tim hanya sebelum menjawab soal pertama, supaya skor tidak dibawa-bawa. */
+	public handleTeamChoose(socket: Socket, data: { team: number }): void {
+		const player = this.players.get(this.socketToPlayerId.get(socket.id) ?? '')
+		if (!player || !Number.isInteger(data.team) || data.team < 0 || data.team >= this.teamCount) return
+		if (player.answeredQuestionIds.size > 0) {
+			socket.emit('room:error', { message: 'Tim tidak bisa diganti setelah menjawab soal.' })
+			return
+		}
+		player.team = data.team
+		this.dirty = true
+		socket.emit('team:updated', { team: player.team })
+		this.broadcastLeaderboard()
+		this.broadcastHostState()
+	}
+
+	/** Pembahasan soal yang salah: dikirim setelah pemain selesai atau sesi berakhir. */
+	private emitReview(player: InternalPlayer): void {
+		const finished = player.answeredQuestionIds.size >= this.quiz.questions.length
+		if (!finished && this.status !== 'ended') return
+		const reveal = this.quiz.settings.showIncorrectAnswer
+		const items: ReviewItem[] = []
+		for (const obj of player.assignedObjects) {
+			const question = this.quiz.questions.find((q) => q.id === obj.questionId)
+			const record = this.answerRecords.find((r) => r.playerId === player.id && r.questionId === obj.questionId)
+			if (!question || record?.isCorrect) continue
+			items.push({
+				questionId: question.id,
+				order: obj.orderIndex,
+				prompt: question.prompt,
+				imageUrl: question.imageUrl,
+				yourAnswer: record ? answerText(question, record.value) : '',
+				correctAnswer: reveal ? answerText(question, question.answer) : undefined,
+				explanation: reveal ? question.explanation : undefined
+			})
+		}
+		const leaderboard = this.getLeaderboard()
+		this.io.to(player.socketId).emit('review', {
+			items: items.sort((a, b) => a.order - b.order),
+			rank: leaderboard.findIndex((e) => e.id === player.id) + 1,
+			totalPlayers: leaderboard.length
+		})
 	}
 
 	public handleMove(socket: Socket, tuple: [number, number, Direction]): void {
@@ -350,12 +524,14 @@ export class QuizRoom {
 		const player = this.players.get(playerId)
 		if (!player) return
 
+		if (!Array.isArray(tuple)) return
 		const [targetX, targetY, dir] = tuple
+		if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) return
 		const clamped = clampMovementStep(
 			player.x,
 			player.y,
-			Number(targetX) || player.x,
-			Number(targetY) || player.y,
+			targetX,
+			targetY,
 			this.maxMapWidthPx,
 			this.maxMapHeightPx
 		)
@@ -374,7 +550,7 @@ export class QuizRoom {
 			player.x = slid.x
 			player.y = slid.y
 		}
-		player.dir = dir || 'down'
+		player.dir = DIRECTIONS.includes(dir) ? dir : 'down'
 	}
 
 	public handleQuestionOpen(socket: Socket, data: { objectId: string }): void {
@@ -455,6 +631,7 @@ export class QuizRoom {
 			options,
 			isMultipleAnswer: question.isMultipleAnswer,
 			remainingTimeS,
+			untimed: Boolean(this.dueAt),
 			points: question.points,
 			orderIndex: assigned.orderIndex,
 			totalQuestions: this.quiz.questions.length,
@@ -480,10 +657,13 @@ export class QuizRoom {
 		if (!question) return
 
 		const now = Date.now()
-		const openedAt = player.firstOpenedAt.get(question.id) ?? now
-		const elapsedMs = Math.max(250, now - openedAt)
+		// Soal yang belum pernah dibuka lewat posnya tidak bisa dijawab.
+		const openedAt = player.firstOpenedAt.get(question.id)
+		if (openedAt === undefined || !Array.isArray(payload.value)) return
+		const value = payload.value.slice(0, 10).map((v) => String(v).slice(0, 200))
+		const elapsedMs = Math.min(MAX_RESPONSE_MS, Math.max(250, now - openedAt))
 
-		const isCorrect = evaluateAnswer(question, payload.value)
+		const isCorrect = evaluateAnswer(question, value)
 		let correctOrderRank = 0
 		if (isCorrect) {
 			const prevCount = this.questionCorrectCounts.get(question.id) ?? 0
@@ -494,11 +674,13 @@ export class QuizRoom {
 		const scoreResult = calculateScore({
 			basePoints: question.points,
 			timeLimitS: question.timeLimitS,
-			elapsedMs,
+			// Tugas rumah dikerjakan pada waktu berbeda-beda: tanpa potongan waktu dan bonus tercepat.
+			elapsedMs: this.dueAt ? 0 : elapsedMs,
 			isCorrect,
-			correctOrderRank
+			correctOrderRank: this.dueAt ? 0 : correctOrderRank
 		})
 
+		this.dirty = true
 		assigned.answered = true
 		player.answeredQuestionIds.add(question.id)
 		player.score += scoreResult.pointsEarned
@@ -512,7 +694,7 @@ export class QuizRoom {
 			playerId: player.id,
 			nickname: player.nickname,
 			questionId: question.id,
-			value: payload.value,
+			value,
 			isCorrect,
 			responseMs: elapsedMs,
 			speedRank: scoreResult.speedRank,
@@ -533,10 +715,12 @@ export class QuizRoom {
 			speedRank: scoreResult.speedRank,
 			totalScore: player.score,
 			correctAnswer: revealCorrect ? question.answer : undefined,
+			explanation: revealCorrect ? question.explanation : undefined,
 			nextAssignedObjects: player.assignedObjects
 		}
 
 		socket.emit('answer:result', resultPayload)
+		this.emitReview(player)
 		logGameEvent(
 			isCorrect ? 'success' : 'info',
 			`room:${this.code}`,
@@ -554,8 +738,9 @@ export class QuizRoom {
 	}
 
 	private checkAutoEndSession(): void {
-		// Room demo tidak pernah ditutup: tiap pemain cukup melihat layar selesai miliknya sendiri.
-		if (this.isDemo) return
+		// Room demo tidak pernah ditutup, dan tugas rumah menunggu batas waktunya: tiap pemain cukup
+		// melihat layar selesai miliknya sendiri.
+		if (this.isDemo || this.dueAt) return
 		if (this.players.size === 0) return
 		const totalQuestions = this.quiz.questions.length
 		const allFinished = Array.from(this.players.values()).every(
@@ -582,7 +767,10 @@ export class QuizRoom {
 			})
 			return
 		}
+		if (this.status === 'ended' && payload.action !== 'kick') return
+		this.dirty = true
 		if (payload.action === 'start') {
+			this.resumeClock()
 			this.status = 'active'
 			if (!this.startedAt) {
 				this.startedAt = new Date().toISOString()
@@ -592,9 +780,11 @@ export class QuizRoom {
 				startedAt: this.startedAt
 			})
 		} else if (payload.action === 'pause') {
+			this.pausedAt ??= Date.now()
 			this.status = 'paused'
 			this.io.to(`room:${this.code}`).emit('session:status', { status: this.status })
 		} else if (payload.action === 'resume') {
+			this.resumeClock()
 			this.status = 'active'
 			this.io.to(`room:${this.code}`).emit('session:status', { status: this.status })
 		} else if (payload.action === 'end') {
@@ -605,7 +795,8 @@ export class QuizRoom {
 				this.io.to(target.socketId).emit('player:kicked', {
 					reason: 'Kamu dikeluarkan dari sesi oleh Guru.'
 				})
-				this.players.delete(payload.targetPlayerId)
+				this.io.in(target.socketId).socketsLeave(`room:${this.code}`)
+				this.removePlayer(target)
 				this.broadcastLeaderboard()
 				this.broadcastHostState()
 			}
@@ -621,9 +812,22 @@ export class QuizRoom {
 		}
 	}
 
+	/** Waktu jeda tidak dihitung sebagai waktu menjawab soal yang sedang terbuka. */
+	private resumeClock(): void {
+		if (this.pausedAt === null) return
+		const pausedMs = Date.now() - this.pausedAt
+		this.pausedAt = null
+		for (const player of this.players.values()) {
+			for (const [id, openedAt] of player.firstOpenedAt) {
+				player.firstOpenedAt.set(id, openedAt + pausedMs)
+			}
+		}
+	}
+
 	public endSession(): void {
 		if (this.status === 'ended' || this.isDemo) return
 		this.status = 'ended'
+		this.dirty = true
 		this.endedAt = new Date().toISOString()
 
 		const leaderboard = this.getLeaderboard()
@@ -635,6 +839,9 @@ export class QuizRoom {
 
 		this.io.to(`room:${this.code}`).emit('session:status', { status: 'ended' })
 		this.io.to(`room:${this.code}`).emit('session:end', payload)
+		for (const player of this.players.values()) if (player.connected) this.emitReview(player)
+		this.broadcastHostState()
+		this.destroy()
 		this.onEnd?.(this.getReportData())
 	}
 
@@ -644,11 +851,15 @@ export class QuizRoom {
 		const playerId = this.socketToPlayerId.get(socket.id)
 		if (playerId) {
 			const player = this.players.get(playerId)
-			if (player) {
+			// Socket lama bisa putus belakangan, sesudah pemain tersambung lagi lewat socket baru.
+			if (player && player.socketId === socket.id) {
 				player.connected = false
 				player.disconnectedAt = Date.now()
 			}
 			this.socketToPlayerId.delete(socket.id)
+		}
+		if (this.hostSocketIds.size === 0 && this.connectedPlayerCount() === 0) {
+			this.idleSince = Date.now()
 		}
 	}
 
@@ -670,6 +881,7 @@ export class QuizRoom {
 	private removePlayer(player: InternalPlayer): void {
 		this.players.delete(player.id)
 		this.reconnectIndex.delete(player.reconnectToken)
+		this.answerRecords = this.answerRecords.filter((r) => r.playerId !== player.id)
 		if (this.socketToPlayerId.get(player.socketId) === player.id) {
 			this.socketToPlayerId.delete(player.socketId)
 		}
@@ -692,7 +904,8 @@ export class QuizRoom {
 						other.y,
 						other.dir,
 						other.nickname,
-						other.colorway
+						other.colorway,
+						other.team
 					])
 					if (nearby.length >= GAME_CONSTANTS.MAX_OTHER_PLAYERS_RENDERED) break
 				}
@@ -706,7 +919,7 @@ export class QuizRoom {
 
 	private broadcastHostState(): void {
 		if (this.hostSocketIds.size === 0) return
-		const tuples: HostPlayerTuple[] = Array.from(this.players.values()).map((p) => [
+		const tuples: HostPlayerTuple[] = Array.from(this.players.values()).filter((p) => p.connected).map((p) => [
 			p.id,
 			p.nickname,
 			p.colorway,
@@ -720,8 +933,13 @@ export class QuizRoom {
 			t: Date.now(),
 			status: this.status,
 			players: tuples,
-			leaderboard: this.getLeaderboard()
+			leaderboard: this.getLeaderboard(),
+			teams: this.getTeams()
 		})
+	}
+
+	private getTeams() {
+		return teamStandings([...this.players.values()], this.teamCount)
 	}
 
 	public getLeaderboard(): LeaderboardEntry[] {
@@ -738,7 +956,8 @@ export class QuizRoom {
 				score: p.score,
 				correctCount: p.correctCount,
 				answeredCount: p.answeredQuestionIds.size,
-				totalQuestions
+				totalQuestions,
+				team: p.team
 			}))
 	}
 
@@ -746,7 +965,8 @@ export class QuizRoom {
 		const leaderboard = this.getLeaderboard()
 		this.io.to(`room:${this.code}`).emit('leaderboard', {
 			top10: leaderboard.slice(0, 10),
-			totalPlayers: leaderboard.length
+			totalPlayers: leaderboard.length,
+			teams: this.getTeams()
 		})
 	}
 
@@ -790,6 +1010,8 @@ export class QuizRoom {
 			endedAt: this.endedAt ?? undefined,
 			totalPlayers: leaderboard.length,
 			totalQuestions: this.quiz.questions.length,
+			teamCount: this.teamCount || undefined,
+			dueAt: this.dueAt,
 			players: leaderboard.map((entry, idx) => {
 				const rawPlayer = this.players.get(entry.id)
 				return {

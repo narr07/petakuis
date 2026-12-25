@@ -35,7 +35,8 @@ sheet.columns = [
 	{ width: 20 },
 	{ width: 22 },
 	{ width: 14 },
-	{ width: 9 }
+	{ width: 9 },
+	{ width: 48 }
 ]
 
 const headerRow = sheet.addRow([...QUIZ_IMPORT_HEADERS])
@@ -53,7 +54,7 @@ for (let i = 1; i <= MAX; i++) {
 	for (let c = 1; c <= QUIZ_IMPORT_HEADERS.length; c++) {
 		const cell = row.getCell(c)
 		cell.border = border
-		cell.alignment = { vertical: 'middle', wrapText: c === 3 }
+		cell.alignment = { vertical: 'middle', wrapText: c === 3 || c === 11 }
 	}
 	row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
 	row.getCell(1).font = { color: { argb: 'FF71717A' } }
@@ -94,7 +95,8 @@ const notes: Record<string, string> = {
 	D1: 'Pilihan Ganda: Pilihan A dan B wajib, C dan D boleh kosong. Jenis lain: kosongkan.',
 	H1: 'Pilihan Ganda: huruf A/B/C/D. Benar / Salah: tulis Benar atau Salah. Isian Singkat: jawabannya, pisahkan jawaban lain yang juga benar dengan koma.',
 	I1: 'Opsional. Kosongkan untuk memakai waktu bawaan.',
-	J1: 'Opsional. Kosongkan untuk memakai poin bawaan.'
+	J1: 'Opsional. Kosongkan untuk memakai poin bawaan.',
+	K1: 'Opsional. Penjelasan yang dibaca siswa setelah menjawab dan di akhir kuis.'
 }
 for (const [addr, note] of Object.entries(notes)) sheet.getCell(addr).note = note
 
@@ -124,7 +126,8 @@ const rules: [string, string][] = [
 	['Pilihan A sampai D', 'Hanya untuk Pilihan Ganda. Pilihan A dan B wajib; C dan D boleh kosong.'],
 	['Kunci Jawaban', 'Pilihan Ganda: huruf A, B, C, atau D.  Benar / Salah: tulis Benar atau Salah.  Isian Singkat: jawaban yang benar; bila ada beberapa jawaban yang sama-sama benar, pisahkan dengan koma (contoh: Jupiter, Yupiter).'],
 	['Waktu (detik)', 'Opsional, 5 sampai 300. Bawaan: Pilihan Ganda 25, Benar / Salah 20, Isian Singkat 30.'],
-	['Poin', 'Opsional, 10 sampai 1000. Bawaan: 100 (Isian Singkat 120).']
+	['Poin', 'Opsional, 10 sampai 1000. Bawaan: 100 (Isian Singkat 120).'],
+	['Pembahasan', 'Opsional. Penjelasan singkat yang dibaca siswa setelah menjawab dan di akhir kuis.']
 ]
 for (const [col, rule] of rules) {
 	const row = guide.addRow([col, rule])
@@ -140,7 +143,7 @@ const example = wb.addWorksheet('Contoh')
 example.columns = sheet.columns.map(c => ({ width: c.width }))
 const exampleRows: (string | number)[][] = [
 	[...QUIZ_IMPORT_HEADERS],
-	[1, 'Pilihan Ganda', 'Hewan pemakan tumbuhan disebut...', 'Herbivora', 'Karnivora', 'Omnivora', 'Insektivora', 'A', 25, 100],
+	[1, 'Pilihan Ganda', 'Hewan pemakan tumbuhan disebut...', 'Herbivora', 'Karnivora', 'Omnivora', 'Insektivora', 'A', 25, 100, 'Herbivora berasal dari kata herba (tumbuhan), contohnya sapi dan kambing.'],
 	[2, 'Benar / Salah', 'Matahari merupakan sumber energi utama bagi bumi.', '', '', '', '', 'Benar', 20, 100],
 	[3, 'Isian Singkat', 'Ibu kota Provinsi Jawa Barat adalah...', '', '', '', '', 'Bandung', 30, 120],
 	[4, 'Isian Singkat', 'Planet terbesar di tata surya adalah...', '', '', '', '', 'Jupiter, Yupiter', '', '']
@@ -158,10 +161,10 @@ exampleRows.forEach((values, idx) => {
 	})
 })
 // Catatan di luar kolom data supaya tidak terbaca sebagai soal.
-example.getColumn(12).width = 48
-example.getCell('L2').value = 'Lembar ini hanya contoh dan tidak ikut diimpor. Isi soalmu di lembar "Soal".'
-example.getCell('L2').font = { italic: true, color: { argb: 'FF71717A' } }
-example.getCell('L2').alignment = { wrapText: true, vertical: 'top' }
+example.getColumn(13).width = 48
+example.getCell('M2').value = 'Lembar ini hanya contoh dan tidak ikut diimpor. Isi soalmu di lembar "Soal".'
+example.getCell('M2').font = { italic: true, color: { argb: 'FF71717A' } }
+example.getCell('M2').alignment = { wrapText: true, vertical: 'top' }
 
 mkdirSync(dirname(OUT), { recursive: true })
 await wb.xlsx.writeFile(OUT)

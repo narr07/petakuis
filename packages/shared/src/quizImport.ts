@@ -14,7 +14,8 @@ export const QUIZ_IMPORT_HEADERS = [
 	'Pilihan D',
 	'Kunci Jawaban',
 	'Waktu (detik)',
-	'Poin'
+	'Poin',
+	'Pembahasan'
 ] as const
 
 export const QUIZ_IMPORT_TYPE_LABELS: Record<QuestionType, string> = {
@@ -37,7 +38,7 @@ export interface QuizImportResult {
 	errors: QuizImportError[]
 }
 
-type Field = 'no' | 'type' | 'prompt' | 'a' | 'b' | 'c' | 'd' | 'answer' | 'time' | 'points'
+type Field = 'no' | 'type' | 'prompt' | 'a' | 'b' | 'c' | 'd' | 'answer' | 'time' | 'points' | 'explanation'
 
 const OPTION_FIELDS = ['a', 'b', 'c', 'd'] as const
 
@@ -49,6 +50,7 @@ const DEFAULTS: Record<QuestionType, { timeLimitS: number, points: number }> = {
 
 const MAX_PROMPT_LENGTH = 500
 const MAX_OPTION_LENGTH = 200
+export const MAX_EXPLANATION_LENGTH = 600
 
 function key(value: ImportCell): string {
 	return text(value).toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -68,12 +70,13 @@ function fieldOf(header: ImportCell): Field | null {
 	if (/^(pilihan|opsi)[abcd]$/.test(k)) return k.slice(-1) as Field
 	if (k.startsWith('kunci') || k === 'jawaban') return 'answer'
 	if (k.startsWith('waktu') || k.startsWith('durasi')) return 'time'
+	if (k === 'pembahasan' || k === 'penjelasan') return 'explanation'
 	if (k === 'poin' || k === 'skor' || k === 'nilai') return 'points'
 	return null
 }
 
 /** Kolom bawaan bila baris judul tidak ditemukan (urutan templat). */
-const TEMPLATE_COLUMNS: Field[] = ['no', 'type', 'prompt', 'a', 'b', 'c', 'd', 'answer', 'time', 'points']
+const TEMPLATE_COLUMNS: Field[] = ['no', 'type', 'prompt', 'a', 'b', 'c', 'd', 'answer', 'time', 'points', 'explanation']
 
 function parseType(raw: string): QuestionType | null {
 	const k = key(raw)
@@ -152,6 +155,7 @@ export function parseQuizRows(
 			id: `${idPrefix}-${rowNumber}`,
 			type,
 			prompt,
+			explanation: text(cells.explanation).slice(0, MAX_EXPLANATION_LENGTH) || undefined,
 			timeLimitS: parseNumber(cells.time, 5, 300, DEFAULTS[type].timeLimitS),
 			points: parseNumber(cells.points, 10, 1000, DEFAULTS[type].points),
 			order: startOrder + questions.length

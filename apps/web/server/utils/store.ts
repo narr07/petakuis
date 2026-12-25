@@ -180,15 +180,15 @@ export async function saveSessionReport(code: string, report: SessionReportData)
  */
 export async function getLatestSessionByCode(
 	code: string
-): Promise<{ ownerId: string | null, report: SessionReportData | null } | undefined> {
+): Promise<{ ownerId: string | null, quizId: string, report: SessionReportData | null } | undefined> {
 	const db = await useDb()
 	const [row] = await db
-		.select({ ownerId: gameSessions.ownerId, report: gameSessions.report })
+		.select({ ownerId: gameSessions.ownerId, quizId: gameSessions.quizId, report: gameSessions.report })
 		.from(gameSessions)
 		.where(eq(gameSessions.code, code))
 		.orderBy(desc(gameSessions.createdAt))
 		.limit(1)
-	return row ? { ownerId: row.ownerId, report: row.report ?? null } : undefined
+	return row ? { ownerId: row.ownerId, quizId: row.quizId, report: row.report ?? null } : undefined
 }
 
 /** Riwayat sesi terbaru; `ownerId` membatasi ke sesi milik satu guru (kosong = semua, untuk admin). */

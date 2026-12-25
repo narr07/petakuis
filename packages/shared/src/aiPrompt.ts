@@ -44,6 +44,7 @@ export function buildAiPrompt(input: AiPromptInput): string {
 		'- Pilihan A sampai D hanya diisi untuk Pilihan Ganda; kosongkan untuk jenis lain.',
 		'- Kunci Jawaban: huruf A/B/C/D untuk Pilihan Ganda, "Benar" atau "Salah" untuk Benar / Salah, dan untuk Isian Singkat tulis jawaban yang diterima dipisah koma (misalnya: Jakarta, DKI Jakarta).',
 		'- Waktu (detik) dan Poin boleh dikosongkan.',
+		'- Pembahasan: satu atau dua kalimat yang menjelaskan mengapa jawabannya benar.',
 		'- Jangan memakai karakter | di dalam isi sel.'
 	].join('\n').replace(/\n{3,}/g, '\n\n')
 }

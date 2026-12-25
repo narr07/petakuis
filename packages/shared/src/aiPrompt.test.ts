@@ -37,7 +37,8 @@ describe('prompt AI salin-tempel', () => {
 	test('tabel Markdown dari AI: teks pembuka, blok kode, pemisah, dan huruf tebal dibersihkan', () => {
 		const rows = parsePastedTable(markdownAnswer)
 		expect(rows).toHaveLength(5)
-		expect(rows[0]).toEqual([...QUIZ_IMPORT_HEADERS])
+		// Tabel tanpa kolom Pembahasan (kolom terakhir, opsional) tetap diterima.
+		expect(rows[0]).toEqual(QUIZ_IMPORT_HEADERS.slice(0, -1))
 		expect(rows[1]![1]).toBe('Pilihan Ganda')
 		expect(rows[2]![7]).toBe('Benar')
 	})

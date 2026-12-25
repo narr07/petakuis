@@ -6,7 +6,7 @@
 
 	const PIN_LENGTH = 6
 
-	const code = ref(String(route.query.code || '123456').slice(0, PIN_LENGTH))
+	const code = ref(String(route.query.code || '').slice(0, PIN_LENGTH))
 	const nickname = ref('')
 	const selectedColorway = ref<AvatarColorway>('merah-putih')
 	const errorMessage = ref('')
@@ -36,7 +36,7 @@
 	async function handleJoinRoom() {
 		errorMessage.value = ''
 		const cleanCode = code.value.trim()
-		if (!cleanCode) {
+		if (cleanCode.length !== PIN_LENGTH) {
 			errorMessage.value = 'Masukkan kode ruangan 6 digit terlebih dahulu.'
 			return
 		}
@@ -44,7 +44,11 @@
 			errorMessage.value = nicknameError.value
 			return
 		}
-		const cleanName = tidyNickname(nickname.value) || 'Petualang'
+		const cleanName = tidyNickname(nickname.value)
+		if (!cleanName) {
+			errorMessage.value = 'Tulis nama panggilanmu dulu supaya guru mengenalimu.'
+			return
+		}
 
 		loading.value = true
 		try {

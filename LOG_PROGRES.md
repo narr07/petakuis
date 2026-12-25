@@ -567,3 +567,30 @@ Sumber: buku siswa di `E:/website/permadi/books/sumber/buku/Siswa` (Kemendikdasm
 - Halaman baru `/hapus-akun` (`pages/hapus-akun.vue`, memakai `LegalPage`): langkah meminta penghapusan lewat email kontak (dari `CONTACT_EMAIL`, tidak ditulis di repo), data yang dihapus (akun, sesi login, kuis, laporan beserta data siswa), retensi cadangan maks. 30 hari (aturan siklus R2), tenggat penghapusan 14 hari, dan cara menghapus sebagian data tanpa menghapus akun.
 - Ditautkan dari footer dan bagian "Hak kamu" di `/privasi`. URL ini diisi di Play Console → Keamanan data → URL hapus akun.
 - Jawaban Keamanan data: mengumpulkan Nama, Email, ID pengguna, Interaksi aplikasi, Konten buatan pengguna lainnya; tidak dibagikan; dienkripsi saat dikirim; metode akun email+sandi dan OAuth (Google). Rating konten IARC: Semua umur / 3+ di semua wilayah.
+
+### 0.31 Ketahanan sesi kelas (25–26 Desember 2026)
+
+- **Server mati oleh satu paket rusak:** paket `move` tanpa isi menghentikan proses game server (semua kelas terputus). Semua penangan pesan kini dijaga `on()` di `index.ts`; koordinat, arah, karakter, dan jawaban diperiksa.
+- **Sambungan putus = pemain baru:** token dibaca sekali sebelum masuk, sehingga siswa yang WiFi-nya putus tanpa memuat ulang halaman mulai lagi dari nol. Token kini dibaca setiap kali tersambung.
+- **Room dan laporan:** room yang kosong 24 jam disimpan laporannya lalu dibuang dari memori (sebelumnya tidak pernah dibuang). Room juga selamat dari mulai ulang server (lihat 0.33).
+- **Aturan sesi:** sesi yang berakhir menolak pemain baru dan tidak bisa dimulai lagi; siswa yang dikeluarkan hilang dari papan skor dan laporan; soal yang belum dibuka tidak bisa dijawab; waktu jeda tidak mengurangi waktu soal.
+- **Layar siswa:** keterangan menunggu guru (boleh berkeliling), dijeda, sambungan terputus, PIN salah, dan dikeluarkan; kunci jawaban tampil sebagai teks pilihan; tombol "Buka Soal" tidak lagi menimpa joystick; PIN tidak otomatis terisi PIN demo; nama wajib diisi.
+- **Layar guru:** konfirmasi sebelum mengakhiri sesi atau mengeluarkan siswa; status dalam Bahasa Indonesia; radar hanya menampilkan siswa yang tersambung.
+- **Diuji:** `QuizRoom.test.ts` (5 uji baru, total 86 lolos), lint, typecheck, build, dan satu sesi lengkap di Edge headless (guru + siswa HP 390 px) termasuk jaringan yang diputus lewat proxy TCP.
+
+### 0.32 Soal bergambar (26 Desember 2026)
+
+- Guru memilih, menyeret, atau menempel (Ctrl+V) gambar di penyusun kuis. Browser mengecilkannya ke 1024 px WebP (data lokasi foto ikut terbuang), server memeriksa jenis dan ukurannya, lalu menyimpannya di tabel `question_images` (migrasi `0004`). Batas 600 KB per gambar dan 30 MB per guru; gambar yang tidak dipakai kuis mana pun dibersihkan setelah 24 jam.
+- Siswa melihat gambar di jendela soal dengan tombol perbesar.
+
+### 0.33 Pembahasan, remedial, tugas rumah, tim, peta hidup, podium (26 Desember 2026)
+
+- **Pembahasan:** kolom opsional per soal (penyusun kuis, templat Excel, prompt AI). Dibaca siswa setelah menjawab dan di layar selesai, yang mendaftar soal salah, jawabannya, dan kuncinya. Mengikuti pilihan guru "Tampilkan kunci dan pembahasan ke siswa".
+- **Remedial:** tombol di laporan membuat kuis privat baru berisi soal di bawah 75% benar (paling banyak 10, tersulit dulu) dan langsung membukanya di penyusun.
+- **Mulai kuis:** satu jendela pilihan (`SessionLaunchModal`) untuk semua tombol Mulai: main di kelas atau tugas rumah, dan jumlah tim.
+- **Tugas rumah:** batas waktu paling lama 30 hari, tanpa hitungan mundur, tanpa potongan dan bonus waktu. Ditutup dan disimpan otomatis saat batasnya tiba.
+- **Room selamat dari mulai ulang:** `snapshot.ts` menulis semua room ke `DATA_DIR/rooms.json` (volume Docker `gamedata`) tiap 5 detik bila ada perubahan dan saat SIGTERM. Deploy tidak lagi mengakhiri kelas.
+- **Mode tim:** 2 sampai 6 tim, dibagi rata lalu boleh dipilih sendiri sebelum menjawab soal pertama. Skor tim adalah rata-rata anggotanya.
+- **Podium:** juara 3, 2, 1 muncul bergantian di layar guru saat sesi berakhir, lalu peringkat lengkap (siswa dan tim). Bisa dibuka lagi dari layar host dan laporan. HP siswa menampilkan peringkatnya sendiri.
+- **Suara dan peta hidup:** efek suara WebAudio tanpa berkas, kilau air dari warna gambar peta, empat warga berjalan (Ninja Adventure, CC0), mode malam. Pilihan tersimpan di perangkat; animasi mengikuti `prefers-reduced-motion`.
+- **Diuji:** 95 uji lolos, lint, typecheck, build, dan dua skenario di Edge headless (guru + HP 390 px), termasuk game server yang dimatikan paksa di tengah tugas rumah.

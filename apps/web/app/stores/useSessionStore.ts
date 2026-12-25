@@ -9,7 +9,9 @@ import {
 	type CompactPlayerTuple,
 	type LeaderboardEntry,
 	type MapTemplate,
-	type PublicQuestionPayload
+	type PublicQuestionPayload,
+	type ReviewItem,
+	type TeamStanding
 } from '@petakuis/shared'
 
 export const useSessionStore = defineStore('petakuis-session', () => {
@@ -43,6 +45,15 @@ export const useSessionStore = defineStore('petakuis-session', () => {
 	const lastAnswerResult = ref<AnswerResultPayload | null>(null)
 	const leaderboard = ref<LeaderboardEntry[]>([])
 	const podium = ref<LeaderboardEntry[]>([])
+	/** Pembahasan soal yang salah; null selama pemain belum selesai. */
+	const review = ref<ReviewItem[] | null>(null)
+	/** Peringkat sendiri saat selesai; peringkat kelas siaran langsung hanya memuat 10 teratas. */
+	const myRank = ref<{ rank: number, total: number } | null>(null)
+	const teamCount = ref(0)
+	const team = ref<number | undefined>()
+	const teams = ref<TeamStanding[]>([])
+	/** Tugas rumah: batas waktu (ISO). */
+	const dueAt = ref<string | undefined>()
 	const errorBanner = ref<string | null>(null)
 
 	const unansweredObjects = computed(() =>
@@ -143,6 +154,12 @@ export const useSessionStore = defineStore('petakuis-session', () => {
 		lastAnswerResult,
 		leaderboard,
 		podium,
+		review,
+		myRank,
+		teamCount,
+		team,
+		teams,
+		dueAt,
 		errorBanner,
 		unansweredObjects,
 		nextTargetObject,

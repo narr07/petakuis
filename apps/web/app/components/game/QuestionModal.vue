@@ -8,6 +8,8 @@
 	const props = defineProps<{
 		question: PublicQuestionPayload
 		result: AnswerResultPayload | null
+		/** Sesi dijeda atau sambungan putus: hitungan mundur ikut berhenti. */
+		paused?: boolean
 	}>()
 
 	const emit = defineEmits<{
@@ -18,6 +20,7 @@
 	const selectedOption = ref('')
 	const subjectiveInput = ref('')
 	const showHint = ref(false)
+	const zoomed = ref(false)
 	const remainingS = ref(props.question.remainingTimeS)
 
 	const open = computed({
@@ -27,6 +30,13 @@
 		}
 	})
 
+	// Kunci dari server berupa id pilihan ("a"); siswa melihat teks pilihannya.
+	const correctText = computed(() =>
+		props.result?.correctAnswer
+			?.map((id) => props.question.options.find((o) => o.id === id)?.text ?? id)
+			.join(' atau ')
+	)
+
 	let timer: ReturnType<typeof setInterval> | null = null
 
 	watch(
@@ -35,6 +45,7 @@
 			selectedOption.value = ''
 			subjectiveInput.value = ''
 			showHint.value = false
+			zoomed.value = false
 			remainingS.value = props.question.remainingTimeS
 		}
 	)
@@ -72,7 +83,7 @@
 	onMounted(() => {
 		window.addEventListener('keydown', handleKeydown)
 		timer = setInterval(() => {
-			if (!props.result && remainingS.value > 0) {
+			if (!props.question.untimed && !props.result && !props.paused && remainingS.value > 0) {
 				remainingS.value -= 1
 			}
 		}, 1000)
@@ -103,6 +114,7 @@
 				</div>
 				<div class="flex items-center gap-2">
 					<UBadge
+						v-if="!question.untimed"
 						:label="`${remainingS} detik`"
 						icon="i-lucide-timer"
 						:color="remainingS <= 7 ? 'error' : 'warning'"
@@ -110,7 +122,7 @@
 						class="font-mono"
 					/>
 					<UButton
-						label="Batal (Esc)"
+						label="Tutup"
 						color="neutral"
 						variant="outline"
 						size="xs"
@@ -126,6 +138,25 @@
 					<h2 id="question-modal-title" class="text-base leading-relaxed font-bold text-highlighted sm:text-lg">
 						{{ question.prompt }}
 					</h2>
+					<div v-if="question.imageUrl" class="relative">
+						<div class="max-h-[42dvh] overflow-auto rounded-lg border border-default bg-white">
+							<img
+								:src="question.imageUrl"
+								alt="Gambar soal"
+								class="mx-auto block"
+								:class="zoomed ? 'w-[200%] max-w-none' : 'max-h-[42dvh] max-w-full object-contain'"
+							>
+						</div>
+						<UButton
+							:icon="zoomed ? 'i-lucide-zoom-out' : 'i-lucide-zoom-in'"
+							:aria-label="zoomed ? 'Kecilkan gambar' : 'Besarkan gambar'"
+							color="neutral"
+							variant="solid"
+							size="sm"
+							class="absolute bottom-2 right-2 opacity-90"
+							@click="zoomed = !zoomed"
+						/>
+					</div>
 					<template v-if="question.hint">
 						<UButton
 							v-if="!showHint"
@@ -146,6 +177,10 @@
 					</template>
 				</div>
 
+				<p v-if="!result && remainingS === 0" role="status" class="text-sm font-medium text-warning">
+					Waktu bonus habis. Kamu masih bisa menjawab dengan setengah poin.
+				</p>
+
 				<!-- Hasil jawaban -->
 				<template v-if="result">
 					<UAlert
@@ -153,8 +188,8 @@
 						:color="result.isCorrect ? 'success' : 'error'"
 						variant="subtle"
 						:title="result.isCorrect ? `Hebat! +${result.pointsEarned} poin` : 'Belum tepat (0 poin)'"
-						:description="!result.isCorrect && result.correctAnswer
-							? `Jawaban yang benar: ${result.correctAnswer.join(', ').toUpperCase()}`
+						:description="!result.isCorrect && correctText
+							? `Jawaban yang benar: ${correctText}`
 							: undefined"
 					>
 						<template v-if="result.speedRank" #actions>
@@ -166,6 +201,14 @@
 							/>
 						</template>
 					</UAlert>
+					<UAlert
+						v-if="result.explanation"
+						icon="i-lucide-lightbulb"
+						color="warning"
+						variant="subtle"
+						title="Pembahasan"
+						:description="result.explanation"
+					/>
 					<UButton
 						label="Lanjutkan petualangan"
 						trailing-icon="i-lucide-arrow-right"

@@ -1,5 +1,12 @@
 <script setup lang="ts">
-	import type { QuestionStatEntry, ReportPlayerEntry, SessionReportData } from '@petakuis/shared'
+	import {
+		remedialQuestionIds,
+		TEAMS,
+		teamStandings,
+		type QuestionStatEntry,
+		type ReportPlayerEntry,
+		type SessionReportData
+	} from '@petakuis/shared'
 
 	const route = useRoute()
 	const code = computed(() => String(route.params.code || '123456'))
@@ -8,11 +15,47 @@
 		() => `/api/sessions/${code.value}/report`
 	)
 
+	// ---- Remedial: kuis baru berisi soal yang paling banyak salah, langsung dibuka untuk diperiksa.
+	const toast = useToast()
+	const remedialCount = computed(() => remedialQuestionIds(report.value?.questionStats ?? []).length)
+	const creatingRemedial = ref(false)
+	async function createRemedial() {
+		creatingRemedial.value = true
+		try {
+			const res = await $fetch<{ id: string, count: number }>(`/api/sessions/${code.value}/remedial`, { method: 'POST' })
+			toast.add({
+				title: `Kuis remedial berisi ${res.count} soal siap`,
+				description: 'Periksa soalnya, lalu buka kelas atau jadikan tugas rumah.',
+				icon: 'i-lucide-circle-check',
+				color: 'success'
+			})
+			await navigateTo(`/build?edit=${encodeURIComponent(res.id)}`)
+		} catch (err: unknown) {
+			const e = err as { data?: { statusMessage?: string } }
+			toast.add({
+				title: 'Remedial belum dibuat',
+				description: e?.data?.statusMessage || 'Periksa koneksi lalu coba lagi.',
+				icon: 'i-lucide-circle-alert',
+				color: 'error'
+			})
+		} finally {
+			creatingRemedial.value = false
+		}
+	}
+
+	const showPodium = ref(false)
+	const teams = computed(() => teamStandings(report.value?.players ?? [], report.value?.teamCount ?? 0))
+	const teamLabel = (team?: number) => (team === undefined ? '' : TEAMS[team]?.label ?? '')
+	const dueLabel = computed(() => report.value?.dueAt
+		? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(report.value.dueAt))
+		: '')
+
 	function downloadCsv() {
 		if (!report.value) return
 		const headers = [
 			'Peringkat',
 			'Nama Siswa',
+			...(report.value.teamCount ? ['Tim'] : []),
 			'Skor Total',
 			'Jawaban Benar',
 			'Total Soal',
@@ -22,6 +65,7 @@
 		const rows = (report.value.players || []).map((p: ReportPlayerEntry) => [
 			p.rank,
 			`"${String(p.nickname).replace(/"/g, '""')}"`,
+			...(report.value?.teamCount ? [teamLabel(p.team)] : []),
 			p.score,
 			p.correctCount,
 			p.totalQuestions,
@@ -59,11 +103,13 @@
 <template>
 	<UContainer class="py-8 sm:py-10">
 		<div v-if="report" class="space-y-8">
+			<GamePodium v-model:open="showPodium" :title="report.quizTitle" :entries="report.players" :teams="teams" />
+
 			<!-- Header Laporan -->
 			<UPageHeader
 				:headline="`PIN Sesi: ${report.code} · ${report.subject} (${report.gradeLabel})`"
 				:title="report.quizTitle"
-				:description="`Peta: ${report.mapName} · Mode: ${report.mode === 'free' ? 'Eksplorasi Bebas' : 'Jalur Berurutan'} · Diikuti oleh ${report.totalPlayers} siswa.`"
+				:description="`Peta: ${report.mapName} · Mode: ${report.mode === 'free' ? 'Eksplorasi Bebas' : 'Jalur Berurutan'} · Diikuti oleh ${report.totalPlayers} siswa.${dueLabel ? ` Tugas rumah, batas ${dueLabel}.` : ''}`"
 				:ui="{ root: 'border-b-0 pb-0' }"
 			>
 				<template #links>
@@ -81,6 +127,23 @@
 							icon="i-lucide-download"
 							label="Unduh Nilai CSV"
 							@click="downloadCsv"
+						/>
+						<UButton
+							v-if="report.players.length"
+							color="neutral"
+							variant="outline"
+							icon="i-lucide-trophy"
+							label="Tampilkan Podium"
+							@click="showPodium = true"
+						/>
+						<UButton
+							v-if="remedialCount"
+							color="warning"
+							variant="soft"
+							icon="i-lucide-repeat-2"
+							:label="`Buat Remedial (${remedialCount} soal)`"
+							:loading="creatingRemedial"
+							@click="createRemedial"
 						/>
 						<UButton
 							color="neutral"
@@ -149,6 +212,15 @@
 				</UCard>
 			</div>
 
+			<UCard v-if="teams.length" :ui="{ header: 'border-b border-default' }">
+				<template #header>
+					<h2 class="text-lg font-bold sm:text-xl">
+						Skor Tim (rata-rata)
+					</h2>
+				</template>
+				<GameTeamStandings :teams="teams" />
+			</UCard>
+
 			<!-- Tabel Nilai Siswa -->
 			<UCard :ui="{ header: 'border-b border-default', body: 'p-0' }">
 				<template #header>
@@ -191,6 +263,7 @@
 						<span class="font-bold text-highlighted">
 							{{ row.original.nickname }}
 						</span>
+						<UBadge v-if="teamLabel(row.original.team)" :label="`Tim ${teamLabel(row.original.team)}`" color="neutral" variant="subtle" size="sm" class="ml-2" />
 					</template>
 
 					<template #correctCount-cell="{ row }">

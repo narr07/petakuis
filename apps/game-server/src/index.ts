@@ -14,7 +14,8 @@ import {
 } from '@petakuis/shared'
 import { Server, type Socket } from 'socket.io'
 import { getGameLogs, logGameEvent } from './logger'
-import { QuizRoom } from './rooms/QuizRoom'
+import { QuizRoom, sweepIdleRooms } from './rooms/QuizRoom'
+import { loadRooms, saveRooms } from './snapshot'
 
 const PORT = Number(process.env.PORT || 3001)
 const IS_PRODUCTION = process.env.NODE_ENV === 'production'
@@ -22,6 +23,8 @@ const DEV_INTERNAL_SECRET = 'petakuis_internal_secret'
 /** Alamat web dari sisi game server, untuk mengirim laporan sesi yang berakhir. */
 const WEB_INTERNAL_URL = process.env.WEB_INTERNAL_URL || 'http://localhost:3000'
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || DEV_INTERNAL_SECRET
+/** Folder simpanan room (tugas rumah dan kelas berjalan) supaya selamat dari mulai ulang. */
+const DATA_DIR = process.env.DATA_DIR || '.data'
 /** Asal web yang boleh membuka koneksi Socket.IO, dipisah koma. */
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000')
 	.split(',')
@@ -34,6 +37,7 @@ if (IS_PRODUCTION && INTERNAL_SECRET === DEV_INTERNAL_SECRET) {
 }
 
 const rooms = new Map<string, QuizRoom>()
+const pendingReports = new Set<Promise<void>>()
 
 /** Mengirim laporan akhir ke web untuk disimpan di database; dicoba ulang sampai 3 kali. */
 async function persistReport(report: SessionReportData): Promise<void> {
@@ -55,6 +59,13 @@ async function persistReport(report: SessionReportData): Promise<void> {
 			logGameEvent('warn', `room:${report.code}`, `Gagal mengirim laporan (percobaan ${attempt}): ${String(err)}`)
 		}
 		await new Promise(r => setTimeout(r, attempt * 2000))
+	}
+}
+
+function saveReportOnEnd(room: QuizRoom): void {
+	room.onEnd = (report) => {
+		const job = persistReport(report).finally(() => pendingReports.delete(job))
+		pendingReports.add(job)
 	}
 }
 
@@ -125,6 +136,8 @@ const httpServer = createServer(async (req, res) => {
 				quiz: QuizDefinition
 				hostToken: string
 				autoStart?: boolean
+				dueAt?: string
+				teamCount?: number
 			}
 			if (!/^\d{6}$/.test(String(parsed.code)) || typeof parsed.hostToken !== 'string' || parsed.hostToken.length < 16) {
 				res.writeHead(400, { 'Content-Type': 'application/json' })
@@ -137,11 +150,17 @@ const httpServer = createServer(async (req, res) => {
 				res.end(JSON.stringify({ ok: false, error: 'Kode sudah dipakai' }))
 				return
 			}
-			const room = new QuizRoom(io, parsed.code, parsed.quiz, parsed.hostToken)
-			room.onEnd = (report) => {
-				void persistReport(report)
+			if (parsed.dueAt !== undefined && Number.isNaN(Date.parse(parsed.dueAt))) {
+				res.writeHead(400, { 'Content-Type': 'application/json' })
+				res.end(JSON.stringify({ ok: false, error: 'Batas waktu tidak valid' }))
+				return
 			}
-			if (parsed.autoStart) {
+			const room = new QuizRoom(io, parsed.code, parsed.quiz, parsed.hostToken, false, {
+				dueAt: parsed.dueAt,
+				teamCount: parsed.teamCount
+			})
+			saveReportOnEnd(room)
+			if (parsed.autoStart || parsed.dueAt) {
 				room.status = 'active'
 				room.startedAt = new Date().toISOString()
 			}
@@ -187,6 +206,7 @@ const httpServer = createServer(async (req, res) => {
 				mode: room.quiz.mode,
 				mapName: room.mapConfig.name,
 				totalQuestions: room.quiz.questions.length,
+				dueAt: room.dueAt,
 				playerCount: room.getLeaderboard().length
 			})
 		)
@@ -217,7 +237,19 @@ const io = new Server(httpServer, {
 io.on('connection', (socket) => {
 	let activeRoomCode: string | null = null
 
-	socket.on('join', (payload: JoinRoomPayload) => {
+	// Paket rusak dari satu klien tidak boleh mematikan server (dan semua kelas yang sedang bermain).
+	function on(event: string, handler: (payload: any) => void): void {
+		socket.on(event, (payload) => {
+			try {
+				handler(payload)
+			} catch (err) {
+				logGameEvent('warn', 'socket', `Paket "${event}" diabaikan: ${String(err)}`)
+			}
+		})
+	}
+
+	on('join', (payload: JoinRoomPayload) => {
+		if (activeRoomCode) return
 		const ip = socketIp(socket)
 		const wait = pinFailures.retryAfterMs(ip)
 		if (wait > 0) {
@@ -239,43 +271,48 @@ io.on('connection', (socket) => {
 		room.handleJoin(socket, payload)
 	})
 
-	socket.on('move', (tuple: [number, number, Direction]) => {
+	on('move', (tuple: [number, number, Direction]) => {
 		if (!activeRoomCode) return
 		const room = rooms.get(activeRoomCode)
 		room?.handleMove(socket, tuple)
 	})
 
-	socket.on('question:open', (data: { objectId: string }) => {
+	on('question:open', (data: { objectId: string }) => {
 		if (!activeRoomCode) return
 		const room = rooms.get(activeRoomCode)
 		room?.handleQuestionOpen(socket, data)
 	})
 
-	socket.on('answer:submit', (payload: AnswerSubmitPayload) => {
+	on('answer:submit', (payload: AnswerSubmitPayload) => {
 		if (!activeRoomCode) return
 		const room = rooms.get(activeRoomCode)
 		room?.handleAnswerSubmit(socket, payload)
 	})
 
-	socket.on('accessible:toggle', (data: { enabled: boolean }) => {
+	on('accessible:toggle', (data: { enabled: boolean }) => {
 		if (!activeRoomCode) return
 		const room = rooms.get(activeRoomCode)
 		room?.handleToggleAccessibleMode(socket, Boolean(data?.enabled))
 	})
 
-	socket.on('host:control', (payload: HostControlPayload) => {
+	on('host:control', (payload: HostControlPayload) => {
 		if (!activeRoomCode) return
 		const room = rooms.get(activeRoomCode)
 		room?.handleHostControl(socket, payload)
 	})
 
-	socket.on('map:change', (data: { mapId: string }) => {
+	on('map:change', (data: { mapId: string }) => {
 		if (!activeRoomCode || !data?.mapId) return
 		const room = rooms.get(activeRoomCode)
 		room?.handleMapChange(socket, String(data.mapId))
 	})
 
-	socket.on('disconnect', () => {
+	on('team:choose', (data: { team: number }) => {
+		if (!activeRoomCode) return
+		rooms.get(activeRoomCode)?.handleTeamChoose(socket, data)
+	})
+
+	on('disconnect', () => {
 		if (!activeRoomCode) return
 		const room = rooms.get(activeRoomCode)
 		room?.handleDisconnect(socket)
@@ -283,6 +320,36 @@ io.on('connection', (socket) => {
 })
 
 seedDemoRooms()
+
+for (const room of loadRooms(DATA_DIR, io)) {
+	saveReportOnEnd(room)
+	rooms.set(room.code, room)
+	logGameEvent('info', `room:${room.code}`, `Room dipulihkan (${room.getLeaderboard().length} siswa)`)
+}
+
+/** Dijaga: gagal menulis (disk penuh) tidak boleh menghentikan kelas. */
+function saveNow(): void {
+	try {
+		saveRooms(DATA_DIR, rooms)
+	} catch (err) {
+		logGameEvent('warn', 'simpanan', `Room belum tersimpan: ${String(err)}`)
+	}
+}
+
+setInterval(() => {
+	const before = rooms.size
+	sweepIdleRooms(rooms)
+	if (rooms.size !== before || [...rooms.values()].some((r) => r.dirty && !r.isDemo)) saveNow()
+}, 5000)
+
+/** Server dimatikan (deploy): simpan semua room; siswa tersambung lagi otomatis setelah server menyala. */
+async function shutdown(): Promise<void> {
+	saveNow()
+	await Promise.all(pendingReports)
+	process.exit(0)
+}
+process.on('SIGTERM', () => void shutdown())
+process.on('SIGINT', () => void shutdown())
 
 httpServer.listen(PORT, () => {
 	logGameEvent('success', 'boot', `Realtime server listening on http://localhost:${PORT}`)

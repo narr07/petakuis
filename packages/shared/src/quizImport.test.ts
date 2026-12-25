@@ -7,7 +7,7 @@ describe('impor soal dari Excel', () => {
 	test('membaca ketiga jenis soal dari templat dan melewati baris kosong bernomor', () => {
 		const { questions, errors } = parseQuizRows([
 			header,
-			[1, 'Pilihan Ganda', 'Hewan pemakan tumbuhan disebut...', 'Herbivora', 'Karnivora', 'Omnivora', 'Insektivora', 'a', 25, 100],
+			[1, 'Pilihan Ganda', 'Hewan pemakan tumbuhan disebut...', 'Herbivora', 'Karnivora', 'Omnivora', 'Insektivora', 'a', 25, 100, 'Herba berarti tumbuhan.'],
 			[2, 'Benar / Salah', 'Matahari adalah bintang.', null, null, null, null, 'Benar', null, null],
 			[3, 'Isian Singkat', 'Planet terbesar adalah...', null, null, null, null, 'Jupiter, Yupiter', 40, 150],
 			[4, null, null, null, null, null, null, null, null, null]
@@ -15,7 +15,7 @@ describe('impor soal dari Excel', () => {
 
 		expect(errors).toEqual([])
 		expect(questions).toHaveLength(3)
-		expect(questions[0]).toMatchObject({ type: 'multiple', answer: ['a'], timeLimitS: 25, order: 3 })
+		expect(questions[0]).toMatchObject({ type: 'multiple', answer: ['a'], timeLimitS: 25, order: 3, explanation: 'Herba berarti tumbuhan.' })
 		expect(questions[0]!.options).toHaveLength(4)
 		expect(questions[1]).toMatchObject({ type: 'ox', answer: ['o'], timeLimitS: 20, points: 100 })
 		expect(questions[2]).toMatchObject({ type: 'subjective', answer: ['Jupiter', 'Yupiter'], timeLimitS: 40, points: 150, order: 5 })

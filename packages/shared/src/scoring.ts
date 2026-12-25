@@ -1,4 +1,4 @@
-import type { QuizQuestion } from './types'
+import type { QuestionStatEntry, QuizQuestion } from './types'
 
 export function normalizeSubjectiveText(input: string, ignoreSpaces = true): string {
 	const base = input.trim().toLowerCase()
@@ -35,6 +35,20 @@ export function evaluateAnswer(question: QuizQuestion, submittedValues: string[]
 	}
 
 	return submittedValues[0] === question.answer[0]
+}
+
+/** Teks jawaban untuk dibaca manusia: id pilihan diganti teks pilihannya. */
+export function answerText(question: Pick<QuizQuestion, 'options'>, values: string[]): string {
+	return values.map((v) => question.options.find((o) => o.id === v)?.text ?? v).join(' atau ')
+}
+
+/** Soal untuk kuis remedial: di bawah 75% benar, yang paling sulit lebih dulu, paling banyak 10. */
+export function remedialQuestionIds(stats: Pick<QuestionStatEntry, 'questionId' | 'attemptsCount' | 'accuracyPercent'>[]): string[] {
+	return stats
+		.filter((s) => s.attemptsCount > 0 && s.accuracyPercent < 75)
+		.sort((a, b) => a.accuracyPercent - b.accuracyPercent)
+		.slice(0, 10)
+		.map((s) => s.questionId)
 }
 
 export function calculateScore(params: {

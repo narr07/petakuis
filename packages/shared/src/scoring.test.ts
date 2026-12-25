@@ -9,7 +9,8 @@ import { MAP_CATALOG } from './maps'
 import {
 	calculateScore,
 	evaluateAnswer,
-	normalizeSubjectiveText
+	normalizeSubjectiveText,
+	remedialQuestionIds
 } from './scoring'
 import type { QuizQuestion } from './types'
 
@@ -147,3 +148,9 @@ function spawnY(m: (typeof MAP_CATALOG)[number]) {
 	const t = m.tileSizePx * m.renderScale
 	return m.playerSpawn.tileY * t + t / 2
 }
+
+test('remedial: hanya soal di bawah 75% yang sudah dicoba, tersulit lebih dulu', () => {
+	const stat = (questionId: string, accuracyPercent: number, attemptsCount = 5) => ({ questionId, accuracyPercent, attemptsCount })
+	expect(remedialQuestionIds([stat('a', 74), stat('b', 75), stat('c', 10), stat('d', 0, 0)])).toEqual(['c', 'a'])
+	expect(remedialQuestionIds(Array.from({ length: 15 }, (_, i) => stat(String(i), i)))).toHaveLength(10)
+})

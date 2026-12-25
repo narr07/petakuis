@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { blob, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { QuizQuestion, QuizSettings, SessionReportData } from '@petakuis/shared'
 
 /**
@@ -30,6 +30,19 @@ export const quizzes = sqliteTable('quizzes', {
 	index('quizzes_visibility_idx').on(table.visibility),
 	index('quizzes_owner_idx').on(table.ownerId)
 ])
+
+/**
+ * Gambar soal, disimpan di database supaya ikut cadangan harian (scripts/backup-db.sh).
+ * Soal merujuknya lewat `imageUrl` = /api/images/<id>.
+ */
+export const questionImages = sqliteTable('question_images', {
+	id: text('id').primaryKey(),
+	ownerId: text('owner_id').notNull(),
+	type: text('type').notNull(),
+	data: blob('data', { mode: 'buffer' }).notNull(),
+	size: integer('size').notNull(),
+	createdAt: text('created_at').notNull()
+}, table => [index('question_images_owner_idx').on(table.ownerId)])
 
 export const gameSessions = sqliteTable('game_sessions', {
 	id: text('id').primaryKey(),

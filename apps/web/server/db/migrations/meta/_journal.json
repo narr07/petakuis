@@ -29,6 +29,13 @@
       "when": 1794442411080,
       "tag": "0003_catatan_aplikasi",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798224250413,
+      "tag": "0004_gambar_soal",
+      "breakpoints": true
     }
   ]
 }

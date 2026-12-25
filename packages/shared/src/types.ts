@@ -26,12 +26,17 @@ export interface QuestionOption {
 	text: string
 }
 
+/** Batas waktu tugas rumah paling lama sekian hari dari sekarang. */
+export const MAX_HOMEWORK_DAYS = 30
+
 export interface QuizQuestion {
 	id: string
 	type: QuestionType
 	prompt: string
 	imageUrl?: string
 	hint?: QuestionHint
+	/** Pembahasan; berisi kunci jawaban, jadi hanya dikirim setelah siswa menjawab. */
+	explanation?: string
 	options: QuestionOption[]
 	answer: string[]
 	isMultipleAnswer?: boolean
@@ -68,6 +73,8 @@ export interface PublicQuestionPayload {
 	options: QuestionOption[]
 	isMultipleAnswer?: boolean
 	remainingTimeS: number
+	/** Tugas rumah: tidak ada hitungan mundur dan poin tidak berkurang karena waktu. */
+	untimed?: boolean
 	points: number
 	orderIndex: number
 	totalQuestions: number
@@ -168,6 +175,21 @@ export interface LeaderboardEntry {
 	correctCount: number
 	answeredCount: number
 	totalQuestions: number
+	/** Nomor tim (indeks TEAMS); hanya ada di mode tim. */
+	team?: number
+}
+
+/** Satu soal yang salah atau belum dijawab, untuk pembahasan di layar selesai siswa. */
+export interface ReviewItem {
+	questionId: string
+	order: number
+	prompt: string
+	imageUrl?: string
+	/** Teks jawaban siswa; kosong bila belum dijawab. */
+	yourAnswer: string
+	/** Tidak diisi bila guru memilih tidak menampilkan kunci. */
+	correctAnswer?: string
+	explanation?: string
 }
 
 export interface ReportPlayerEntry extends LeaderboardEntry {
@@ -200,6 +222,9 @@ export interface SessionReportData {
 	endedAt?: string
 	totalPlayers: number
 	totalQuestions: number
+	teamCount?: number
+	/** Batas waktu tugas rumah (ISO); kosong untuk kelas langsung. */
+	dueAt?: string
 	players: ReportPlayerEntry[]
 	questionStats: QuestionStatEntry[]
 	answers: Array<{
