@@ -79,7 +79,7 @@
 
 		<template #left>
 			<p class="text-sm text-muted">
-				© {{ new Date().getFullYear() }} Petakuis · Gratis untuk guru dan siswa Indonesia
+				© {{ new Date().getFullYear() }} Petakuis · Gratis untuk guru dan siswa Indonesia · Dibuat oleh <ULink to="https://permadi.dev" target="_blank" class="underline">Dinar Permadi</ULink>
 			</p>
 		</template>
 	</UFooter>
