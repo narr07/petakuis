@@ -135,7 +135,14 @@ export default defineNuxtConfig({
 		// Service worker dan halaman offline harus selalu dicek ulang (Cloudflare & browser),
 		// supaya perubahan langsung sampai setelah deploy.
 		'/sw.js': { headers: { 'cache-control': 'no-cache' } },
-		'/offline.html': { headers: { 'cache-control': 'no-cache' } }
+		'/offline.html': { headers: { 'cache-control': 'no-cache' } },
+		// Halaman akun dan sesi permainan tidak berguna di hasil pencarian.
+		...Object.fromEntries(
+			['auth', 'dashboard', 'build', 'host', 'play', 'report'].map((bagian) => [
+				`/${bagian}/**`,
+				{ headers: { 'x-robots-tag': 'noindex' } }
+			])
+		)
 	},
 	app: {
 		buildAssetsDir: `/_nuxt/${BUILD_ID}/`,

@@ -2,13 +2,17 @@
 	const colorMode = useColorMode()
 	const themeColor = computed(() => (colorMode.value === 'dark' ? '#09090b' : '#ffffff'))
 
+	const route = useRoute()
+	const { siteUrl } = useRuntimeConfig().public
+
 	useHead({
 		meta: [{ key: 'theme-color', name: 'theme-color', content: themeColor }],
 		link: [
 			{ rel: 'icon', href: '/favicon.ico', sizes: '48x48' },
 			{ rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
 			{ rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
-			{ rel: 'manifest', href: '/site.webmanifest' }
+			{ rel: 'manifest', href: '/site.webmanifest' },
+			{ rel: 'canonical', href: () => `${siteUrl.replace(/\/$/, '')}${route.path}` }
 		]
 	})
 
